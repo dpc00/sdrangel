@@ -209,7 +209,7 @@ void SAMEDemodSink::processOneSample(Complex &ci)
 
         if (m_sameDecoder.hasMessage()) {
             const QString message = QString::fromStdString(m_sameDecoder.takeMessage());
-            qDebug("SAMEDemodSink: SAME message %s", qPrintable(message));
+            qInfo("SAMEDemodSink: SAME message %s", qPrintable(message));
             auto *guiQueue = getMessageQueueToGUI();
 
             if (guiQueue) {
