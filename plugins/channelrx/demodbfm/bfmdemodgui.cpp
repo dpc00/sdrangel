@@ -252,9 +252,7 @@ void BFMDemodGUI::on_clearData_clicked(bool checked)
     (void) checked;
 	if (ui->rds->isChecked())
 	{
-		if (m_bfmDemod->getRDSParser()) {
-			m_bfmDemod->getRDSParser()->clearAllFields();
-		}
+		m_bfmDemod->clearRDSParser();
 
 		ui->g00ProgServiceName->clear();
 		ui->go2Text->clear();
@@ -273,7 +271,9 @@ void BFMDemodGUI::on_clearData_clicked(bool checked)
 
 void BFMDemodGUI::on_g14ProgServiceNames_currentIndexChanged(int _index)
 {
-	if (!m_bfmDemod->getRDSParser()) {
+	RDSParser parser;
+
+	if (!m_bfmDemod->copyRDSParser(parser)) {
 		return;
 	}
 
@@ -282,9 +282,9 @@ void BFMDemodGUI::on_g14ProgServiceNames_currentIndexChanged(int _index)
 	if (index < m_g14ComboIndex.size())
 	{
 		unsigned int piKey = m_g14ComboIndex[index];
-		RDSParser::freqs_map_t::const_iterator mIt = m_bfmDemod->getRDSParser()->m_g14_mapped_freqs.find(piKey);
+		RDSParser::freqs_map_t::const_iterator mIt = parser.m_g14_mapped_freqs.find(piKey);
 
-		if (mIt != m_bfmDemod->getRDSParser()->m_g14_mapped_freqs.end())
+		if (mIt != parser.m_g14_mapped_freqs.end())
 		{
 			ui->g14MappedFrequencies->clear();
 			RDSParser::freqs_set_t::iterator sIt = (mIt->second).begin();
@@ -300,9 +300,9 @@ void BFMDemodGUI::on_g14ProgServiceNames_currentIndexChanged(int _index)
 			ui->g14MappedFrequencies->setEnabled(ui->g14MappedFrequencies->count() > 0);
 		}
 
-		mIt = m_bfmDemod->getRDSParser()->m_g14_alt_freqs.find(piKey);
+		mIt = parser.m_g14_alt_freqs.find(piKey);
 
-		if (mIt != m_bfmDemod->getRDSParser()->m_g14_alt_freqs.end())
+		if (mIt != parser.m_g14_alt_freqs.end())
 		{
 			ui->g14AltFrequencies->clear();
 			RDSParser::freqs_set_t::iterator sIt = (mIt->second).begin();
@@ -693,51 +693,52 @@ void BFMDemodGUI::tick()
 
 void BFMDemodGUI::rdsUpdateFixedFields()
 {
-	RDSParser *parser = m_bfmDemod->getRDSParser();
+	RDSParser parser;
 
-	if (!parser) {
+	if (!m_bfmDemod->copyRDSParser(parser)) {
 		return;
 	}
 
-	ui->g00Label->setText(parser->rds_group_acronym_tags[0].c_str());
-	ui->g01Label->setText(parser->rds_group_acronym_tags[1].c_str());
-	ui->g02Label->setText(parser->rds_group_acronym_tags[2].c_str());
-	ui->g03Label->setText(parser->rds_group_acronym_tags[3].c_str());
-	ui->g04Label->setText(parser->rds_group_acronym_tags[4].c_str());
-	//ui->g05Label->setText(parser->rds_group_acronym_tags[5].c_str());
-	//ui->g06Label->setText(parser->rds_group_acronym_tags[6].c_str());
-	//ui->g07Label->setText(parser->rds_group_acronym_tags[7].c_str());
-	ui->g08Label->setText(parser->rds_group_acronym_tags[8].c_str());
-	ui->g09Label->setText(parser->rds_group_acronym_tags[9].c_str());
-	ui->g14Label->setText(parser->rds_group_acronym_tags[14].c_str());
+	ui->g00Label->setText(parser.rds_group_acronym_tags[0].c_str());
+	ui->g01Label->setText(parser.rds_group_acronym_tags[1].c_str());
+	ui->g02Label->setText(parser.rds_group_acronym_tags[2].c_str());
+	ui->g03Label->setText(parser.rds_group_acronym_tags[3].c_str());
+	ui->g04Label->setText(parser.rds_group_acronym_tags[4].c_str());
+	//ui->g05Label->setText(parser.rds_group_acronym_tags[5].c_str());
+	//ui->g06Label->setText(parser.rds_group_acronym_tags[6].c_str());
+	//ui->g07Label->setText(parser.rds_group_acronym_tags[7].c_str());
+	ui->g08Label->setText(parser.rds_group_acronym_tags[8].c_str());
+	ui->g09Label->setText(parser.rds_group_acronym_tags[9].c_str());
+	ui->g14Label->setText(parser.rds_group_acronym_tags[14].c_str());
 
-	ui->g00CountLabel->setText(parser->rds_group_acronym_tags[0].c_str());
-	ui->g01CountLabel->setText(parser->rds_group_acronym_tags[1].c_str());
-	ui->g02CountLabel->setText(parser->rds_group_acronym_tags[2].c_str());
-	ui->g03CountLabel->setText(parser->rds_group_acronym_tags[3].c_str());
-	ui->g04CountLabel->setText(parser->rds_group_acronym_tags[4].c_str());
-	ui->g05CountLabel->setText(parser->rds_group_acronym_tags[5].c_str());
-	ui->g06CountLabel->setText(parser->rds_group_acronym_tags[6].c_str());
-	ui->g07CountLabel->setText(parser->rds_group_acronym_tags[7].c_str());
-	ui->g08CountLabel->setText(parser->rds_group_acronym_tags[8].c_str());
-	ui->g09CountLabel->setText(parser->rds_group_acronym_tags[9].c_str());
-	ui->g14CountLabel->setText(parser->rds_group_acronym_tags[14].c_str());
+	ui->g00CountLabel->setText(parser.rds_group_acronym_tags[0].c_str());
+	ui->g01CountLabel->setText(parser.rds_group_acronym_tags[1].c_str());
+	ui->g02CountLabel->setText(parser.rds_group_acronym_tags[2].c_str());
+	ui->g03CountLabel->setText(parser.rds_group_acronym_tags[3].c_str());
+	ui->g04CountLabel->setText(parser.rds_group_acronym_tags[4].c_str());
+	ui->g05CountLabel->setText(parser.rds_group_acronym_tags[5].c_str());
+	ui->g06CountLabel->setText(parser.rds_group_acronym_tags[6].c_str());
+	ui->g07CountLabel->setText(parser.rds_group_acronym_tags[7].c_str());
+	ui->g08CountLabel->setText(parser.rds_group_acronym_tags[8].c_str());
+	ui->g09CountLabel->setText(parser.rds_group_acronym_tags[9].c_str());
+	ui->g14CountLabel->setText(parser.rds_group_acronym_tags[14].c_str());
 }
 
 void BFMDemodGUI::rdsUpdate(bool force)
 {
-	RDSParser *parser = m_bfmDemod->getRDSParser();
-
-	if (!parser) {
-		return;
-	}
-
-	if (parser->m_stationChanged) // another station: as the Clear button
+	if (m_bfmDemod->takeRDSStationChanged()) // another station: as the Clear button
 	{
-		parser->m_stationChanged = false;
 		on_clearData_clicked(false);
 		return; // on_clearData_clicked updates
 	}
+
+	RDSParser parserCopy;
+
+	if (!m_bfmDemod->copyRDSParser(parserCopy)) {
+		return;
+	}
+
+	RDSParser *parser = &parserCopy;
 
 	// Quality metrics
 	ui->demodQText->setText(QString("%1 %").arg(m_bfmDemod->getDemodQua(), 0, 'f', 0));
