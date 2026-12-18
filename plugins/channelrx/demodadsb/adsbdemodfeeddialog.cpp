@@ -16,9 +16,29 @@
 ///////////////////////////////////////////////////////////////////////////////////
 
 #include <QLineEdit>
+#include <QMessageBox>
 
 #include "adsbdemodfeeddialog.h"
 #include "adsbdemodsettings.h"
+
+static bool parseCoordinate(const QString& text, double minValue, double maxValue, double& value)
+{
+    const QString trimmed = text.trimmed();
+
+    if (trimmed.isEmpty()) {
+        return false;
+    }
+
+    bool ok = false;
+    const double parsed = trimmed.toDouble(&ok);
+
+    if (!ok || parsed < minValue || parsed > maxValue) {
+        return false;
+    }
+
+    value = parsed;
+    return true;
+}
 
 ADSBDemodFeedDialog::ADSBDemodFeedDialog(ADSBDemodSettings *settings, QWidget* parent) :
     QDialog(parent),
@@ -51,6 +71,44 @@ ADSBDemodFeedDialog::~ADSBDemodFeedDialog()
 
 void ADSBDemodFeedDialog::accept()
 {
+    if (ui->importEnabled->isChecked())
+    {
+        const QString clientId = ui->importClientId->text().trimmed();
+        const QString clientSecret = ui->importClientSecret->text().trimmed();
+
+        if (clientId.isEmpty() != clientSecret.isEmpty())
+        {
+            QMessageBox::warning(this, tr("Feed Settings"),
+                tr("Authenticated OpenSky import needs both a Client ID and a Client Secret. "
+                   "Leave both empty for anonymous import, or fill in both."));
+            return;
+        }
+
+        double latMin = 0.0, latMax = 0.0, lonMin = 0.0, lonMax = 0.0;
+        const bool boundsValid = parseCoordinate(ui->latitudeMin->text(), -90.0, 90.0, latMin)
+            && parseCoordinate(ui->latitudeMax->text(), -90.0, 90.0, latMax)
+            && parseCoordinate(ui->longitudeMin->text(), -180.0, 180.0, lonMin)
+            && parseCoordinate(ui->longitudeMax->text(), -180.0, 180.0, lonMax);
+
+        if (!boundsValid)
+        {
+            QMessageBox::warning(this, tr("Feed Settings"),
+                tr("Latitude Min/Max (-90..90) and Longitude Min/Max (-180..180) are required "
+                   "when Enable import is checked.\n\n"
+                   "Without a geographic area OpenSky returns thousands of aircraft worldwide, "
+                   "which can freeze SDRangel."));
+            return;
+        }
+
+        if (latMin >= latMax || lonMin >= lonMax)
+        {
+            QMessageBox::warning(this, tr("Feed Settings"),
+                tr("Latitude Min must be less than Latitude Max, and Longitude Min less than "
+                   "Longitude Max."));
+            return;
+        }
+    }
+
     m_settings->m_exportClientEnabled = ui->exportClientEnabled->isChecked();
     m_settings->m_exportClientHost = ui->exportClientHost->currentText();
     m_settings->m_exportClientPort = ui->exportClientPort->value();
