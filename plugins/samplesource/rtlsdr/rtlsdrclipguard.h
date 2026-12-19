@@ -28,7 +28,7 @@ struct RtlSdrAdsbClipGuard
     int recoveryTotalSteps = 300;   // ~6 s ramp back to 100% from the backoff depth
     float recoveryStartPct = 100.0f;
     bool recovering = false;
-    float peakGuardDb = -0.5f;      // near-full-scale peak guard in dBFS
+    float peakGuardDb = -3.0f;      // peak guard with 3 dB headroom below full scale
 
     void reset()
     {
