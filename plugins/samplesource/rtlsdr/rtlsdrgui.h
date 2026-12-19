@@ -31,7 +31,6 @@
 #include <QCheckBox>
 #include <QLabel>
 class QComboBox;
-class QDial;
 class QDoubleSpinBox;
 class QPushButton;
 class QTableWidget;
@@ -72,9 +71,9 @@ private:
     void applyGainStaircase(int pos);
     void updateRegisterReadback();
     void updateSwAgcReadback();
-    QDial *m_sLnaGain = nullptr;
-    QDial *m_sMixGain = nullptr;
-    QDial *m_sVgaCode = nullptr;
+    QSlider *m_sLnaGain = nullptr;
+    QSlider *m_sMixGain = nullptr;
+    QSlider *m_sVgaCode = nullptr;
     QSlider *m_sLnaVthHigh = nullptr;
     QSlider *m_sLnaVthLow = nullptr;
     QSlider *m_sMixVthHigh = nullptr;

@@ -30,7 +30,6 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QSlider>
-#include <QDial>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
@@ -1774,49 +1773,59 @@ void RTLSDRGui::setupRegisterPanel()
         if (bucket) bucket->append(lbl);
     };
 
-    // One compact row per gain stage: label, small knob, readback and (LNA/MIX) AGC checkbox.
-    // A dial uses far less width than a slider and keeps the label, knob and value adjacent.
-    auto stageRow = [&](const QString &labelText, QDial **dial, int minVal, int maxVal, int value,
+    // One two-line strip per gain stage: label tight against a full-width slider on the first
+    // line, then the readback and AGC checkbox directly below the slider.
+    auto stageRow = [&](const QString &labelText, QSlider **sl, int minVal, int maxVal, int value,
                         QCheckBox **cb, const QString &checkText, bool checked, const QString &checkTip,
-                        QLabel **rb, int singleStep, int pageStep) {
+                        QLabel **rb) {
         QWidget *rowWidget = new QWidget(box);
-        QHBoxLayout *hl = new QHBoxLayout(rowWidget);
-        hl->setContentsMargins(0, 0, 0, 0);
-        hl->setSpacing(6);
+        QVBoxLayout *vl = new QVBoxLayout(rowWidget);
+        vl->setContentsMargins(0, 0, 0, 0);
+        vl->setSpacing(1);
+        const int labelWidth = 28;
+        QHBoxLayout *top = new QHBoxLayout();
+        top->setContentsMargins(0, 0, 0, 0);
+        top->setSpacing(6);
         QLabel *lbl = new QLabel(labelText, rowWidget);
-        lbl->setFixedWidth(28);
-        hl->addWidget(lbl, 0);
-        *dial = new QDial(rowWidget);
-        (*dial)->setRange(minVal, maxVal);
-        (*dial)->setValue(value);
-        (*dial)->setFixedSize(26, 26);
-        (*dial)->setNotchesVisible(false);
-        (*dial)->setWrapping(false);
-        (*dial)->setSingleStep(singleStep);
-        (*dial)->setPageStep(pageStep);
-        hl->addWidget(*dial, 0);
+        lbl->setFixedWidth(labelWidth);
+        top->addWidget(lbl, 0);
+        *sl = new QSlider(Qt::Horizontal, rowWidget);
+        (*sl)->setRange(minVal, maxVal);
+        (*sl)->setValue(value);
+        (*sl)->setMinimumWidth(40);
+        (*sl)->setFixedHeight(18);
+        (*sl)->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        (*sl)->setSingleStep(1);
+        (*sl)->setPageStep(1);
+        top->addWidget(*sl, 1);
+        vl->addLayout(top);
+        QHBoxLayout *bottom = new QHBoxLayout();
+        bottom->setContentsMargins(0, 0, 0, 0);
+        bottom->setSpacing(6);
+        bottom->addSpacing(labelWidth + 6);
         *rb = new QLabel(QStringLiteral("--"), rowWidget);
         (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
         (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        hl->addWidget(*rb, 0);
+        bottom->addWidget(*rb, 0);
         if (cb) {
             *cb = new QCheckBox(checkText, rowWidget);
             (*cb)->setChecked(checked);
             (*cb)->setToolTip(checkTip);
-            hl->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
+            bottom->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
         }
-        hl->addStretch(1);
+        bottom->addStretch(1);
+        vl->addLayout(bottom);
         grid->addWidget(rowWidget, row, 0, 1, 5);
         row++;
     };
 
-    // One row per gain stage: gain knob, its AGC/pin mode checkbox and value readback.
+    // One row per gain stage: gain slider, its AGC/pin mode checkbox and value readback.
     // R05[3:0] LNA_GAIN, R05[4] LNA_GAIN_MODE (0 = AGC, 1 = manual)
     bucket = nullptr;
     stageRow(tr("LNA"), &m_sLnaGain, 0, 15, m_settings.m_lnaGain,
              &m_cLnaMode, tr("AGC"), !m_settings.m_lnaGainMode,
-             tr("Checked = LNA AGC on (R05[4] = 0)"), &m_rbLnaGain, 1, 1);
-    connect(m_sLnaGain, &QDial::valueChanged, this, [this](int v) {
+             tr("Checked = LNA AGC on (R05[4] = 0)"), &m_rbLnaGain);
+    connect(m_sLnaGain, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_lnaGain = v; m_regEditHold.restart(); m_settingsKeys.append("lnaGain"); sendSettings(200);
     });
     connect(m_cLnaMode, &QCheckBox::stateChanged, this, [this](int state) {
@@ -1828,8 +1837,8 @@ void RTLSDRGui::setupRegisterPanel()
     // R07[3:0] MIX_GAIN, R07[4] MIXGAIN_MODE (1 = AGC)
     stageRow(tr("MIX"), &m_sMixGain, 0, 15, m_settings.m_mixGain,
              &m_cMixMode, tr("AGC"), m_settings.m_mixGainMode,
-             tr("Checked = mixer AGC on (R07[4] = 1)"), &m_rbMixGain, 1, 1);
-    connect(m_sMixGain, &QDial::valueChanged, this, [this](int v) {
+             tr("Checked = mixer AGC on (R07[4] = 1)"), &m_rbMixGain);
+    connect(m_sMixGain, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_mixGain = v; m_regEditHold.restart(); m_settingsKeys.append("mixGain"); sendSettings(200);
     });
     connect(m_cMixMode, &QCheckBox::stateChanged, this, [this](int state) {
@@ -1842,8 +1851,8 @@ void RTLSDRGui::setupRegisterPanel()
     // effective VGA gain control is the 14-bit RTL2832U IF_AGC_MAN_VAL word (page 1 0x0C/0x0D).
     stageRow(tr("VGA"), &m_sVgaCode, kR82xxIfAgcRawMin, kR82xxIfAgcRawMax,
              pinWordFromSettings(m_settings.m_rtlAgc),
-             nullptr, QString(), false, QString(), &m_rbVgaCode, 64, 512);
-    connect(m_sVgaCode, &QDial::valueChanged, this, [this](int v) {
+             nullptr, QString(), false, QString(), &m_rbVgaCode);
+    connect(m_sVgaCode, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_vgaMode = true;
         m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, v);
         m_regEditHold.restart();
