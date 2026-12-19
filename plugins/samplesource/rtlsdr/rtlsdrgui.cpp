@@ -1803,16 +1803,23 @@ void RTLSDRGui::setupRegisterPanel()
         bottom->setContentsMargins(0, 0, 0, 0);
         bottom->setSpacing(6);
         bottom->addSpacing(labelWidth + 6);
+        const int checkWidth = 50;
+        QWidget *checkHolder = new QWidget(rowWidget);
+        checkHolder->setFixedWidth(checkWidth);
+        QHBoxLayout *checkLayout = new QHBoxLayout(checkHolder);
+        checkLayout->setContentsMargins(0, 0, 0, 0);
+        checkLayout->setSpacing(0);
+        if (cb) {
+            *cb = new QCheckBox(checkText, checkHolder);
+            (*cb)->setChecked(checked);
+            (*cb)->setToolTip(checkTip);
+            checkLayout->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        }
+        bottom->addWidget(checkHolder, 0);
         *rb = new QLabel(QStringLiteral("--"), rowWidget);
         (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
         (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         bottom->addWidget(*rb, 0);
-        if (cb) {
-            *cb = new QCheckBox(checkText, rowWidget);
-            (*cb)->setChecked(checked);
-            (*cb)->setToolTip(checkTip);
-            bottom->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
-        }
         bottom->addStretch(1);
         vl->addLayout(bottom);
         grid->addWidget(rowWidget, row, 0, 1, 5);
