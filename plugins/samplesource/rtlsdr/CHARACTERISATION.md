@@ -164,21 +164,21 @@ settled by an AGC as well as manual values `[code]`.
   DAGC match `50/400/500`, deadband `0.05`, max step `0.8`; ADS-B clip guard (index 5)
   ignores the RMS target entirely: it starts/holds 100% tandem gain and backs off by 2 dB
   when block clip > 0 or block peak >= -0.5 dBFS, with a 25-step (~0.5 s) holdoff after each
-  backoff and a return to full gain after 150 clean steps (~3 s, so ~3.5 s after the last
-  trigger). The backoff converts the dB drop to a shared-percentage drop through the
-  calibrated tandem ladder, so VGA top-plateau steps do not silently absorb the reduction.
-  Percentage state is stored in thousandths of a percent and each step is normalized by the
-  local dB-per-percent slope of the tandem ladder. The older 45/80 ms and 3.5 dB/step
-  constants limit-cycled by about 15 dB because the write/measure path has ~100-150 ms of
-  latency; the 0.5 dB deadband and 0.1% step also made tenths-of-a-dB target changes do
-  nothing `[measured]`.
+  backoff, 50 clean steps (~1 s) before recovery starts, then a smooth 300-step (~6 s) ramp
+  back to 100% (about 7.5 s after the last trigger). The backoff converts the dB drop to a
+  shared-percentage drop through the calibrated tandem ladder, so VGA top-plateau steps do
+  not silently absorb the reduction. Percentage state is stored in thousandths of a percent
+  and each step is normalized by the local dB-per-percent slope of the tandem ladder. The
+  older 45/80 ms and 3.5 dB/step constants limit-cycled by about 15 dB because the
+  write/measure path has ~100-150 ms of latency; the 0.5 dB deadband and 0.1% step also
+  made tenths-of-a-dB target changes do nothing `[measured]`.
 - **ADS-B clip guard code**: the state machine is in `rtlsdrclipguard.h` so it can be tested
   independently of USB hardware. The offline test of the header covers max-gain hold, 2 dB
   backoff on clip, near-full-scale peak trigger, below-guard peak ignored, 0.5 s holdoff,
-  persistent-clip re-backoff, full-gain recovery after the ~3 s clean period, clamping at
-  100%, and plateau-aware percentage conversion. The fast recovery was added after live
-  testing showed the original 10 s / +0.5 dB probe never visibly rebounded in continuous
-  ADS-B traffic.
+  persistent-clip re-backoff, smooth 6 s recovery to full gain, clamping at 100%, and
+  plateau-aware percentage conversion. The smooth fast recovery replaced the original 10 s
+  / +0.5 dB probe (which never visibly rebounded in continuous ADS-B traffic) and a brief
+  instant-to-100% jump (which pumped the gain too abruptly).
 - **`agcMode` enum**: code values are `0` off, `1` Software AGC, `2` Software AGC + 50 % VGA
   centring, `3` auto sweep, `4` ADS-B slow VGA, `5` Software AGC pin-only (the GUI SAGC toggle
   writes `5`).

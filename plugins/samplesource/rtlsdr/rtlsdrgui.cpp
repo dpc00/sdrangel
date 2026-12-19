@@ -1741,7 +1741,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboSwAgcProfile->addItem(tr("DAGC match"));
     m_comboSwAgcProfile->addItem(tr("ADS-B clip guard"));
     m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
-    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target: it holds maximum gain for weak aircraft pulses and backs off only when clipping or peaks near full scale are detected, then returns to full gain after about 3 s clean. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
+    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target: it holds maximum gain for weak aircraft pulses and backs off only when clipping or peaks near full scale are detected, then smoothly ramps back to full gain over about 6 s after 1 s clean. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
     feGrid->addWidget(m_comboSwAgcProfile, 2, 1, 1, 2);
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_swAgcProfile = idx;
@@ -1773,37 +1773,47 @@ void RTLSDRGui::setupRegisterPanel()
         if (bucket) bucket->append(lbl);
     };
 
-    // One compact strip per gain stage: the slider expands across all remaining columns, and
-    // the readback sits immediately next to the AGC checkbox instead of in a separately
-    // right-aligned fixed column with a large empty gap between them.
+    // One two-line strip per gain stage: a full-width slider on the first line, then the
+    // readback and the AGC checkbox on the second line. Keeping the checkbox off the slider
+    // line makes all three sliders the same length and leaves the row uncramped.
     auto stageRow = [&](const QString &labelText, QSlider **sl, int max, int value,
                         QCheckBox **cb, const QString &checkText, bool checked, const QString &checkTip,
                         QLabel **rb) {
         QLabel *lbl = new QLabel(labelText, box);
-        grid->addWidget(lbl, row, 0);
+        lbl->setFixedHeight(21);
+        grid->addWidget(lbl, row, 0, Qt::AlignLeft | Qt::AlignTop);
         QWidget *rowWidget = new QWidget(box);
-        QHBoxLayout *hl = new QHBoxLayout(rowWidget);
-        hl->setContentsMargins(0, 0, 0, 0);
-        hl->setSpacing(6);
+        QVBoxLayout *vl = new QVBoxLayout(rowWidget);
+        vl->setContentsMargins(0, 0, 0, 0);
+        vl->setSpacing(1);
+        QHBoxLayout *top = new QHBoxLayout();
+        top->setContentsMargins(0, 0, 0, 0);
+        top->setSpacing(0);
         *sl = new QSlider(Qt::Horizontal, rowWidget);
         (*sl)->setRange(0, max);
         (*sl)->setValue(value);
         (*sl)->setMinimumWidth(40);
+        (*sl)->setFixedHeight(18);
         (*sl)->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         (*sl)->setSingleStep(1);
         (*sl)->setPageStep(1);
-        hl->addWidget(*sl, 1);
+        top->addWidget(*sl, 1);
+        vl->addLayout(top);
+        QHBoxLayout *bottom = new QHBoxLayout();
+        bottom->setContentsMargins(0, 0, 0, 0);
+        bottom->setSpacing(6);
+        *rb = new QLabel(QStringLiteral("--"), rowWidget);
+        (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
+        (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        bottom->addWidget(*rb, 0);
+        bottom->addStretch(1);
         if (cb) {
             *cb = new QCheckBox(checkText, rowWidget);
             (*cb)->setChecked(checked);
             (*cb)->setToolTip(checkTip);
-            hl->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
+            bottom->addWidget(*cb, 0, Qt::AlignRight | Qt::AlignVCenter);
         }
-        *rb = new QLabel(QStringLiteral("--"), rowWidget);
-        (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
-        (*rb)->setFixedWidth(104);           // constant, so the slider cannot change width as the text does
-        (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        hl->addWidget(*rb, 0);
+        vl->addLayout(bottom);
         grid->addWidget(rowWidget, row, 1, 1, 4);
         row++;
     };
