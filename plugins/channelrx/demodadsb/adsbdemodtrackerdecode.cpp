@@ -5203,10 +5203,29 @@ void ADSBDemodTracker::clearCoverage()
 }
 
 
+static bool hasImportBoundingBox(const ADSBDemodSettings& settings)
+{
+    const bool fieldsSet = !settings.m_importMinLatitude.trimmed().isEmpty()
+        && !settings.m_importMaxLatitude.trimmed().isEmpty()
+        && !settings.m_importMinLongitude.trimmed().isEmpty()
+        && !settings.m_importMaxLongitude.trimmed().isEmpty();
+
+    if (fieldsSet) {
+        return true;
+    }
+
+    const QString& parameters = settings.m_importParameters;
+    return parameters.contains(QLatin1String("lamin="))
+        && parameters.contains(QLatin1String("lamax="))
+        && parameters.contains(QLatin1String("lomin="))
+        && parameters.contains(QLatin1String("lomax="));
+}
+
 void ADSBDemodTracker::applyImportSettings()
 {
     invalidateImportAuthentication();
-    m_importTimer->setInterval(m_settings.m_importPeriod * 1000);
+    const int periodMs = qBound(1000, (int) std::lround(m_settings.m_importPeriod * 1000.0), 3600000);
+    m_importTimer->setInterval(periodMs);
     if (m_settings.m_feedEnabled && m_settings.m_importEnabled) {
         m_importTimer->start();
     } else {
@@ -5228,6 +5247,12 @@ bool ADSBDemodTracker::importAccessTokenValid() const
 void ADSBDemodTracker::invalidateImportAuthentication()
 {
     ++m_importRequestGeneration;
+    if (m_importTokenReply) {
+        m_importTokenReply->abort();
+    }
+    if (m_importStatesReply) {
+        m_importStatesReply->abort();
+    }
     m_importTokenReply.clear();
     m_importStatesReply.clear();
     m_importAccessToken.clear();
@@ -5265,6 +5290,13 @@ void ADSBDemodTracker::requestImportAccessToken()
 void ADSBDemodTracker::sendImportRequest()
 {
     if (!m_importNetworkManager || m_importTokenReply || m_importStatesReply) {
+        return;
+    }
+
+    if (!hasImportBoundingBox(m_settings)) {
+        qWarning() << "ADSBDemodTracker::sendImportRequest: OpenSky import requires a geographic"
+                   << "bounding box (Latitude/Longitude Min and Max) to avoid importing thousands"
+                   << "of aircraft and freezing the UI";
         return;
     }
 
@@ -5428,6 +5460,17 @@ void ADSBDemodTracker::handleImportReply(QNetworkReply* reply)
                     int seconds = obj.value("time").toInt();
                     QDateTime dateTime = QDateTime::fromSecsSinceEpoch(seconds);
                     QJsonArray states = obj.value("states").toArray();
+                    static const int kMaxImportedStates = 1000;
+
+                    if (states.size() > kMaxImportedStates)
+                    {
+                        qWarning() << "ADSBDemodTracker::handleImportReply: OpenSky returned"
+                                   << states.size() << "aircraft; refusing to import more than"
+                                   << kMaxImportedStates << "(set a smaller latitude/longitude area)";
+                        m_importAuthenticationRetry = false;
+                        return;
+                    }
+
                     for (int i = 0; i < states.size(); i++)
                     {
                         QJsonArray state = states[i].toArray();
@@ -5435,6 +5478,7 @@ void ADSBDemodTracker::handleImportReply(QNetworkReply* reply)
 
                         bool newAircraft;
                         ADSBAircraft *aircraft = getAircraft(icao, newAircraft);
+                        bool positionUpdated = false;
 
                         QString callsign = state[1].toString().trimmed();
                         if (!callsign.isEmpty()) {
@@ -5461,6 +5505,7 @@ void ADSBDemodTracker::handleImportReply(QNetworkReply* reply)
                                 updateAircraftPosition(aircraft, state[6].toDouble(), state[5].toDouble(), timePosition);
                                 aircraft->m_cprValid[0] = false;
                                 aircraft->m_cprValid[1] = false;
+                                positionUpdated = true;
                             }
                             if (!state[7].isNull())
                             {
@@ -5493,8 +5538,9 @@ void ADSBDemodTracker::handleImportReply(QNetworkReply* reply)
                             aircraft->setCell(ADSB_COL_SQUAWK, QString("%1").arg(aircraft->m_squawk, 4, 10, QLatin1Char('0')));
                         }
 
-                        // Update aircraft in map
-                        if (aircraft->m_positionValid)
+                        // Update aircraft in map only when new or its position actually changed;
+                        // previously every imported aircraft was re-sent on every poll.
+                        if (aircraft->m_positionValid && (newAircraft || positionUpdated))
                         {
                             // Check to see if we need to start any animations
                             QList<SWGSDRangel::SWGMapAnimation *> *animations = animate(dateTime, aircraft);

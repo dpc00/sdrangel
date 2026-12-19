@@ -204,13 +204,19 @@ As a server:
 
 The Beast binary and Hex formats are as detailed here: https://wiki.jetvision.de/wiki/Mode S_Beast:Data_Output_Formats
 
-When Enable import is checked, aircraft data for aircraft anywhere in the world can be imported from OpenSky Network.
+When Enable import is checked, aircraft data from OpenSky Network can be imported for a geographic area.
 The import can be used anonymously, or authenticated with an OpenSky API client. OpenSky no longer accepts account username/password Basic authentication for this API.
+
+**Latitude Min/Max and Longitude Min/Max are required when Enable import is checked.** Without a
+geographic area OpenSky returns thousands of aircraft worldwide, which can freeze SDRangel; the
+dialog refuses to accept Enable import without all four values, and responses with more than
+1000 aircraft are refused with a warning (set a smaller area). If you use authenticated import,
+enter both **Client ID** and **Client Secret** (one without the other is rejected).
 
 To use authenticated import, create an API client from your OpenSky account and enter its **Client ID** and **Client Secret** in the Feed Settings dialog. The plugin exchanges these credentials for a short-lived OAuth2 access token, sends the token as a Bearer token with state-vector requests, refreshes it before expiry, and obtains a new token and retries once if OpenSky rejects a request with HTTP 401.
 See the [OpenSky REST API documentation](https://openskynetwork.github.io/opensky-api/rest.html) for API-client setup and the current anonymous and authenticated request limits.
 
-To limit network traffic and processing power requirements, a geographical region can be set via the minimum and maximum latitude and longitude fields.
+To limit network traffic and processing power requirements, keep the geographical area set via the minimum and maximum latitude and longitude fields as small as needed.
 
 <h3>24: Open Notifications Dialog</h3>
 
