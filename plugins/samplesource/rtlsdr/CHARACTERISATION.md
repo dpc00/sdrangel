@@ -163,7 +163,9 @@ settled by an AGC as well as manual values `[code]`.
   deadband `0.10`, max step `0.7`; Ham SSB `100/300/700`, deadband `0.05`, max step `0.8`;
   DAGC match `50/400/500`, deadband `0.05`, max step `0.8`; ADS-B clip guard (index 5)
   ignores the RMS target entirely: it starts/holds 100% tandem gain and backs off by 2 dB
-  when block clip > 0 or block peak >= -3.0 dBFS, with a 25-step (~0.5 s) holdoff after each
+  when any block in the SAGC step clips or block peak >= -3.0 dBFS (worst peak and clipped
+  count are aggregated across every block in the ~20 ms step), with an 8-step (~0.16 s)
+  holdoff after each
   backoff, 50 clean steps (~1 s) before recovery starts, then a smooth 300-step (~6 s) ramp
   back to 100% (about 7.5 s after the last trigger). The backoff converts the dB drop to a
   shared-percentage drop through the calibrated tandem ladder, so VGA top-plateau steps do

@@ -17,12 +17,13 @@
 // backs off far more than needed. This guard instead holds maximum gain, backs off by a
 // fixed dB amount only when the ADC clips or a peak gets near full scale, waits a holdoff
 // for the gain write/measure path to settle, then smoothly ramps back to full gain after a
-// short clean period (1 s clean + 6 s ramp = ~7.5 s including holdoff).
+// short clean period (1 s clean + 6 s ramp). Actual ADC clipping is always acted on even
+// during the holdoff.
 struct RtlSdrAdsbClipGuard
 {
-    int holdSteps = 0;              // control steps left before another backoff is allowed
+    int holdSteps = 0;              // control steps left before another peak backoff is allowed
     int cleanSteps = 0;             // control steps since last clip/backoff
-    int holdoffSteps = 25;          // ~0.5 s at the 20 ms control period
+    int holdoffSteps = 8;           // ~0.16 s at the 20 ms control period (write/measure settle)
     int cleanStepsBeforeRecovery = 50; // ~1 s clean before the recovery ramp starts
     int recoverySteps = 0;          // steps elapsed in the current recovery ramp
     int recoveryTotalSteps = 300;   // ~6 s ramp back to 100% from the backoff depth
@@ -48,7 +49,10 @@ struct RtlSdrAdsbClipGuard
     {
         if (holdSteps > 0) {
             --holdSteps;
-            return pct;
+            if (clipPct <= 0.0f) {
+                return pct;
+            }
+            // Never ignore actual ADC clipping while the gain write/measure path settles.
         }
         if (clipPct > 0.0f || peakDb >= peakGuardDb) {
             const float targetDb = totalDbAtPct(pct) - dropDb;

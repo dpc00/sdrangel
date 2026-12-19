@@ -1245,9 +1245,23 @@ void RTLSDRThread::accumulateLevel(const quint8 *inBuf, qint32 len)
         m_swAgcRmsSmooth = (m_swAgcRmsSmooth < -110.0f)
                 ? rmsDb
                 : m_swAgcRmsSmooth + alpha * (rmsDb - m_swAgcRmsSmooth);
+        // SAGC steps run every ~20 ms, which spans several 8192-sample callback blocks at
+        // high sample rates. Aggregate the worst peak and all clipped samples over every block
+        // in the step; using only the last block made the clip guard miss ~5 of 6 blocks and
+        // let short ADS-B pulses clip between seen blocks.
+        m_swAgcStepPeakDb = qMax(m_swAgcStepPeakDb, peakDb);
+        m_swAgcStepClipped += clipped;
+        m_swAgcStepSamples += len;
         if (++m_swAgcBlocks >= blocksPerStep) {
             m_swAgcBlocks = 0;
-            swAgcStep(rmsDb, clipPct, peakDb);
+            const float stepClipPct = m_swAgcStepSamples > 0
+                ? 100.0f * (float) m_swAgcStepClipped / (float) m_swAgcStepSamples
+                : 0.0f;
+            const float stepPeakDb = m_swAgcStepPeakDb;
+            m_swAgcStepPeakDb = -120.0f;
+            m_swAgcStepClipped = 0;
+            m_swAgcStepSamples = 0;
+            swAgcStep(rmsDb, stepClipPct, stepPeakDb);
         }
     }
 }
@@ -2840,6 +2854,9 @@ bool RTLSDRThread::swAgcStart()
     m_swAgcApplied.store(start.vgaWord);
     m_swAgcRmsSmooth = -120.0f;
     m_swAgcBlocks = 0;
+    m_swAgcStepPeakDb = -120.0f;
+    m_swAgcStepClipped = 0;
+    m_swAgcStepSamples = 0;
     m_adsbClipGuard.reset();
     m_swAgcDriven.store(start.vgaWord);
     m_agcIfVal.store(start.vgaWord);

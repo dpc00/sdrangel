@@ -415,6 +415,9 @@ private:
     std::atomic<bool> m_swAgcApplyPending{false};
     float m_swAgcRmsSmooth{-120.0f};
     int m_swAgcBlocks{0};
+    float m_swAgcStepPeakDb{-120.0f};
+    qint64 m_swAgcStepClipped{0};
+    qint64 m_swAgcStepSamples{0};
     void readChipRegisters();
     void readRtl2832AgcRegisters();
     bool writeFirTaps(const int *taps);
