@@ -24,15 +24,15 @@
 // RMS-target loop cannot regulate them: it either rails trying to reach the target or
 // backs off far more than needed. This guard instead holds maximum gain, backs off by a
 // fixed dB amount only when the ADC clips or a peak gets near full scale, waits a holdoff
-// for the gain write/measure path to settle, and slowly probes upward after a clean period.
+// for the gain write/measure path to settle, then returns to full gain after a short clean
+// period (~3.5 s total) so recovery is visible even with continuous aircraft traffic.
 struct RtlSdrAdsbClipGuard
 {
     int holdSteps = 0;          // control steps left before another backoff is allowed
     int cleanSteps = 0;         // control steps since last clip/backoff
     int holdoffSteps = 25;      // ~0.5 s at the 20 ms control period
-    int cleanStepsForProbe = 500; // ~10 s clean before a +0.5 dB probe
-    float probeStepDb = 0.5f;
-    float peakGuardDb = -1.0f;  // near-full-scale peak guard in dBFS
+    int cleanStepsForProbe = 150; // ~3 s clean before returning to full gain
+    float peakGuardDb = -0.5f;  // near-full-scale peak guard in dBFS
 
     void reset()
     {
@@ -69,7 +69,8 @@ struct RtlSdrAdsbClipGuard
         }
         if (cleanSteps >= cleanStepsForProbe) {
             cleanSteps = 0;
-            return std::min(100.0f, pct + probeStepDb / std::max(0.05f, slopeDbPerPct));
+            (void) slopeDbPerPct;
+            return 100.0f; // fast full-gain recovery after a short clean period
         }
         return pct;
     }

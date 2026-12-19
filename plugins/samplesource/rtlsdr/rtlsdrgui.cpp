@@ -1741,7 +1741,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboSwAgcProfile->addItem(tr("DAGC match"));
     m_comboSwAgcProfile->addItem(tr("ADS-B clip guard"));
     m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
-    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target: it holds maximum gain for weak aircraft pulses and backs off only when clipping or peaks near full scale are detected, then probes slowly upward after a clean period. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
+    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target: it holds maximum gain for weak aircraft pulses and backs off only when clipping or peaks near full scale are detected, then returns to full gain after about 3 s clean. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
     feGrid->addWidget(m_comboSwAgcProfile, 2, 1, 1, 2);
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_swAgcProfile = idx;
@@ -1773,49 +1773,47 @@ void RTLSDRGui::setupRegisterPanel()
         if (bucket) bucket->append(lbl);
     };
 
-    auto readback = [&](QLabel **rb) {
-        *rb = new QLabel(QStringLiteral("--"), box);
-        (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
-        (*rb)->setFixedWidth(104);           // constant, so the slider cannot change width as the text does
-        (*rb)->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(*rb, row, 4);
-        if (bucket) bucket->append(*rb);
-    };
-
-    auto slider = [&](QSlider **sl, int max, int value, int colSpan = 1) {
-        *sl = new QSlider(Qt::Horizontal, box);
+    // One compact strip per gain stage: the slider expands across all remaining columns, and
+    // the readback sits immediately next to the AGC checkbox instead of in a separately
+    // right-aligned fixed column with a large empty gap between them.
+    auto stageRow = [&](const QString &labelText, QSlider **sl, int max, int value,
+                        QCheckBox **cb, const QString &checkText, bool checked, const QString &checkTip,
+                        QLabel **rb) {
+        QLabel *lbl = new QLabel(labelText, box);
+        grid->addWidget(lbl, row, 0);
+        QWidget *rowWidget = new QWidget(box);
+        QHBoxLayout *hl = new QHBoxLayout(rowWidget);
+        hl->setContentsMargins(0, 0, 0, 0);
+        hl->setSpacing(6);
+        *sl = new QSlider(Qt::Horizontal, rowWidget);
         (*sl)->setRange(0, max);
         (*sl)->setValue(value);
-        // Let the sliders shrink with the dock width; a hard 100 px minimum pushed the
-        // register grid wider than the device window and produced a horizontal scrollbar
-        // that covered the bottom row above the level table.
         (*sl)->setMinimumWidth(40);
         (*sl)->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         (*sl)->setSingleStep(1);
         (*sl)->setPageStep(1);
-        grid->addWidget(*sl, row, 1, 1, colSpan);
-        if (bucket) bucket->append(*sl);
-    };
-
-    auto check = [&](QCheckBox **cb, const QString &label, bool on, const QString &tip) {
-        *cb = new QCheckBox(box);
-        (*cb)->setChecked(on);
-        (*cb)->setToolTip(tip);
-        grid->addWidget(*cb, row, 2, Qt::AlignLeft | Qt::AlignVCenter);
-        if (bucket) bucket->append(*cb);
-        QLabel *lbl = new QLabel(label, box);
-        grid->addWidget(lbl, row, 3, Qt::AlignLeft | Qt::AlignVCenter);
-        if (bucket) bucket->append(lbl);
+        hl->addWidget(*sl, 1);
+        if (cb) {
+            *cb = new QCheckBox(checkText, rowWidget);
+            (*cb)->setChecked(checked);
+            (*cb)->setToolTip(checkTip);
+            hl->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        }
+        *rb = new QLabel(QStringLiteral("--"), rowWidget);
+        (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
+        (*rb)->setFixedWidth(104);           // constant, so the slider cannot change width as the text does
+        (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        hl->addWidget(*rb, 0);
+        grid->addWidget(rowWidget, row, 1, 1, 4);
+        row++;
     };
 
     // One row per gain stage: gain slider, its AGC/pin mode checkbox and value readback.
     // R05[3:0] LNA_GAIN, R05[4] LNA_GAIN_MODE (0 = AGC, 1 = manual)
     bucket = nullptr;
-    name(tr("LNA"));
-    slider(&m_sLnaGain, 15, m_settings.m_lnaGain);
-    check(&m_cLnaMode, tr("AGC"), !m_settings.m_lnaGainMode, tr("Checked = LNA AGC on (R05[4] = 0)"));
-    readback(&m_rbLnaGain);
-    row++;
+    stageRow(tr("LNA"), &m_sLnaGain, 15, m_settings.m_lnaGain,
+             &m_cLnaMode, tr("AGC"), !m_settings.m_lnaGainMode,
+             tr("Checked = LNA AGC on (R05[4] = 0)"), &m_rbLnaGain);
     connect(m_sLnaGain, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_lnaGain = v; m_regEditHold.restart(); m_settingsKeys.append("lnaGain"); sendSettings(200);
     });
@@ -1826,11 +1824,9 @@ void RTLSDRGui::setupRegisterPanel()
     });
 
     // R07[3:0] MIX_GAIN, R07[4] MIXGAIN_MODE (1 = AGC)
-    name(tr("MIX"));
-    slider(&m_sMixGain, 15, m_settings.m_mixGain);
-    check(&m_cMixMode, tr("AGC"), m_settings.m_mixGainMode, tr("Checked = mixer AGC on (R07[4] = 1)"));
-    readback(&m_rbMixGain);
-    row++;
+    stageRow(tr("MIX"), &m_sMixGain, 15, m_settings.m_mixGain,
+             &m_cMixMode, tr("AGC"), m_settings.m_mixGainMode,
+             tr("Checked = mixer AGC on (R07[4] = 1)"), &m_rbMixGain);
     connect(m_sMixGain, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_mixGain = v; m_regEditHold.restart(); m_settingsKeys.append("mixGain"); sendSettings(200);
     });
@@ -1842,12 +1838,10 @@ void RTLSDRGui::setupRegisterPanel()
 
     // R0C[3:0] VGA_CODE, R0C[4] VGA_MODE (1 = IF gain from the VAGC pin). With the pin on, the
     // effective VGA gain control is the 14-bit RTL2832U IF_AGC_MAN_VAL word (page 1 0x0C/0x0D).
-    name(tr("VGA"));
-    slider(&m_sVgaCode, 15, m_settings.m_vgaCode);
+    stageRow(tr("VGA"), &m_sVgaCode, kR82xxIfAgcRawMax, 0,
+             nullptr, QString(), false, QString(), &m_rbVgaCode);
     m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
     m_sVgaCode->setValue(pinWordFromSettings(m_settings.m_rtlAgc));
-    readback(&m_rbVgaCode);
-    row++;
     connect(m_sVgaCode, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_vgaMode = true;
         m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, v);
