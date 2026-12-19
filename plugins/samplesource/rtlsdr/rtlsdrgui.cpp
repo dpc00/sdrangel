@@ -47,6 +47,7 @@
 #include <QSpinBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QFontMetrics>
 #include <QTimer>
 #include <QSignalBlocker>
 #include <QTextStream>
@@ -93,6 +94,15 @@ static inline int s_vgaPercent(int word)
     const int w = r82xxClampIfAgcRaw(word);
     return (int) std::lround((double) (w - kR82xxIfAgcRawMin) * 100.0
                              / (double) (kR82xxIfAgcRawMax - kR82xxIfAgcRawMin));
+}
+
+// Fixed-width monospace readback: value (5), dB (7), percent (4), separated by spaces.
+// Every field stays in the same screen position as the numbers change.
+static QString stageReadbackText(const QString &value, const QString &db, const QString &pct)
+{
+    return value.rightJustified(5, QLatin1Char(' ')) + QLatin1Char(' ')
+         + db.rightJustified(7, QLatin1Char(' ')) + QLatin1Char(' ')
+         + pct.rightJustified(4, QLatin1Char(' '));
 }
 
 // Fallback for non-R820T tuners: the stock gain value maps through librtlsdr's interleaved
@@ -1817,7 +1827,9 @@ void RTLSDRGui::setupRegisterPanel()
         }
         bottom->addWidget(checkHolder, 0);
         *rb = new QLabel(QStringLiteral("--"), rowWidget);
-        (*rb)->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
+        QFont mono(QStringLiteral("Liberation Mono"), 8);
+        (*rb)->setFont(mono);
+        (*rb)->setFixedWidth(QFontMetrics(mono).horizontalAdvance(QStringLiteral("000000000000000000")));
         (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         bottom->addWidget(*rb, 0);
         bottom->addStretch(1);
@@ -2365,7 +2377,12 @@ void RTLSDRGui::updateSwAgcReadback()
         const int driven = m_sampleSource->getSwAgcDriven();
         if (driven >= kR82xxIfAgcRawMin) {
             const float gainDb = r82xxIfAgcRawToGainDb(driven);
-            if (m_rbVgaCode) m_rbVgaCode->setText(tr("%1 %2dB %3%").arg(driven).arg(gainDb, 0, 'f', 1).arg(s_vgaPercent(driven)));
+            if (m_rbVgaCode) {
+                m_rbVgaCode->setText(stageReadbackText(
+                    QString::number(driven),
+                    QString::number(gainDb, 'f', 1) + QStringLiteral("dB"),
+                    QString::number(s_vgaPercent(driven)) + QStringLiteral("%")));
+            }
             if (m_sVgaCode) {
                 const QSignalBlocker b(m_sVgaCode);
                 m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
@@ -2589,12 +2606,19 @@ void RTLSDRGui::updateRegisterReadback()
                     if (d < bestDist) { bestDist = d; bestIdx = i; }
                 }
                 const int agcPct = (bestIdx * 100 + 7) / 15;
-                m_rbLnaGain->setText(tr("AGC %1dB %2%").arg(db, 0, 'f', 1).arg(agcPct));
+                m_rbLnaGain->setText(stageReadbackText(
+                    QStringLiteral("AGC"),
+                    QString::number(db, 'f', 1) + QStringLiteral("dB"),
+                    QString::number(agcPct) + QStringLiteral("%")));
             } else {
-                m_rbLnaGain->setText(tr("%1 AGC").arg(idx));
+                m_rbLnaGain->setText(stageReadbackText(
+                    QString::number(idx), QStringLiteral("AGC"), QStringLiteral("--")));
             }
         } else {
-            m_rbLnaGain->setText(tr("%1 %2dB %3%").arg(idx).arg(s_lnaGainDb(idx), 0, 'f', 1).arg(pct));
+            m_rbLnaGain->setText(stageReadbackText(
+                QString::number(idx),
+                QString::number(s_lnaGainDb(idx), 'f', 1) + QStringLiteral("dB"),
+                QString::number(pct) + QStringLiteral("%")));
         }
     }
     if (r07 >= 0) {
@@ -2610,12 +2634,19 @@ void RTLSDRGui::updateRegisterReadback()
                     if (d < bestDist) { bestDist = d; bestIdx = i; }
                 }
                 const int agcPct = (bestIdx * 100 + 7) / 14;
-                m_rbMixGain->setText(tr("AGC %1dB %2%").arg(db, 0, 'f', 1).arg(agcPct));
+                m_rbMixGain->setText(stageReadbackText(
+                    QStringLiteral("AGC"),
+                    QString::number(db, 'f', 1) + QStringLiteral("dB"),
+                    QString::number(agcPct) + QStringLiteral("%")));
             } else {
-                m_rbMixGain->setText(tr("%1 AGC").arg(idx));
+                m_rbMixGain->setText(stageReadbackText(
+                    QString::number(idx), QStringLiteral("AGC"), QStringLiteral("--")));
             }
         } else {
-            m_rbMixGain->setText(tr("%1 %2dB %3%").arg(idx).arg(s_mixGainDb(idx), 0, 'f', 1).arg(pct));
+            m_rbMixGain->setText(stageReadbackText(
+                QString::number(idx),
+                QString::number(s_mixGainDb(idx), 'f', 1) + QStringLiteral("dB"),
+                QString::number(pct) + QStringLiteral("%")));
         }
     }
     if (m_agcTestButton) {
@@ -2667,7 +2698,10 @@ void RTLSDRGui::updateRegisterReadback()
             m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
             m_sVgaCode->setValue(word);
         }
-        m_rbVgaCode->setText(tr("%1 %2dB %3%").arg(word).arg(r82xxIfAgcRawToGainDb(word), 0, 'f', 1).arg(s_vgaPercent(word)));
+        m_rbVgaCode->setText(stageReadbackText(
+            QString::number(word),
+            QString::number(r82xxIfAgcRawToGainDb(word), 'f', 1) + QStringLiteral("dB"),
+            QString::number(s_vgaPercent(word)) + QStringLiteral("%")));
         m_sVgaCode->setToolTip(tr("14-bit signed IF_AGC_MAN word (-8192..8191) on RTL2832U page 1 0x0C/0x0D. Moving this slider selects VAGC pin mode (R0C[4]=1); the dB figure comes from the bench-calibrated R820T VGA spline."));
         // DAGC does not own the VGA input: the slider stays enabled in DAGC mode too. Only
         // Software AGC, which drives the VGA pin, locks it out while active.
