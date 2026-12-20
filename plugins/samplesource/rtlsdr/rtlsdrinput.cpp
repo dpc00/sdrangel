@@ -652,9 +652,22 @@ bool RTLSDRInput::handleMessage(const Message& message)
     }
 }
 
+static void rtlsdrEnforceStockFallback(
+        RTLSDRSettings& settings,
+        const RTLSDRSettings& previous,
+        bool revertRawFields,
+        QStringList *changedKeys);
+
 bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QString>& settingsKeys, bool force)
 {
     RTLSDRSettings settings = settingsIn;
+
+    // Stock librtlsdr fallback: force SAGC off and reject raw-register-only changes so the
+    // settings, the GUI and the WebAPI never claim controls that have no backing registers.
+    QStringList fallbackKeys;
+    if (!hasRawRegisterAccess()) {
+        rtlsdrEnforceStockFallback(settings, m_settings, !force, &fallbackKeys);
+    }
 
     // Keep values the device cannot use out of the pipeline, and out of the GUI and the API
     // response. The Web API accepts whatever JSON it is given, and an out of range sample rate
@@ -663,6 +676,9 @@ bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QS
     QList<QString> normalisedKeys = settings.normalise();
     QStringList effectiveKeys(settingsKeys);
     for (const QString &key : normalisedKeys) {
+        if (!effectiveKeys.contains(key)) effectiveKeys.append(key);
+    }
+    for (const QString &key : fallbackKeys) {
         if (!effectiveKeys.contains(key)) effectiveKeys.append(key);
     }
 
@@ -700,9 +716,13 @@ bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QS
     // The GUI keeps its own copy of the settings. If a restored configuration carried a value the
     // device cannot use, hand it the corrected fields only: a forced copy of everything would also
     // overwrite an edit - a frequency change, say - made while this reply was in flight.
-    if (!normalisedKeys.isEmpty() && m_guiMessageQueue)
+    QStringList guiKeys(normalisedKeys);
+    for (const QString &key : fallbackKeys) {
+        if (!guiKeys.contains(key)) guiKeys.append(key);
+    }
+    if (!guiKeys.isEmpty() && m_guiMessageQueue)
     {
-        MsgConfigureRTLSDR *msgToGUI = MsgConfigureRTLSDR::create(settings, normalisedKeys, false);
+        MsgConfigureRTLSDR *msgToGUI = MsgConfigureRTLSDR::create(settings, guiKeys, false);
         m_guiMessageQueue->push(msgToGUI);
     }
 
@@ -875,6 +895,51 @@ static QString rtlsdrPinWordString(const QString &s, int word)
     return out;
 }
 
+// Stock librtlsdr has none of the raw R82xx/RTL2832U register exports. In that fallback the
+// plugin must not pretend that register-backed settings were applied: SAGC is forced off,
+// raw-only fields stay at their previous values, and only the stock tuner gain / DAGC /
+// tuning paths are used. (lnaGainMode is kept because the stock fallback uses it as the
+// manual/auto selector for rtlsdr_set_tuner_gain_mode.)
+static void rtlsdrEnforceStockFallback(
+        RTLSDRSettings& settings,
+        const RTLSDRSettings& previous,
+        bool revertRawFields,
+        QStringList *changedKeys)
+{
+    auto mark = [&](const QString& key) {
+        if (changedKeys && !changedKeys->contains(key)) changedKeys->append(key);
+    };
+    if (settings.m_swAgc) {
+        settings.m_swAgc = false;
+        mark(QStringLiteral("swAgc"));
+    }
+    if (settings.m_agcMode != RTLSDRSettings::AGC_MODE_OFF) {
+        settings.m_agcMode = RTLSDRSettings::AGC_MODE_OFF;
+        mark(QStringLiteral("agcMode"));
+    }
+    if (!revertRawFields) return;
+#define RTLSDR_STOCK_REVERT(field, key) \
+    if (settings.field != previous.field) { settings.field = previous.field; mark(QStringLiteral(key)); }
+    RTLSDR_STOCK_REVERT(m_lnaGain, "lnaGain")
+    RTLSDR_STOCK_REVERT(m_mixGain, "mixGain")
+    RTLSDR_STOCK_REVERT(m_mixGainMode, "mixGainMode")
+    RTLSDR_STOCK_REVERT(m_vgaCode, "vgaCode")
+    RTLSDR_STOCK_REVERT(m_vgaMode, "vgaMode")
+    RTLSDR_STOCK_REVERT(m_rtlAgc, "rtlAgc")
+    RTLSDR_STOCK_REVERT(m_lnaVthHigh, "lnaVthHigh")
+    RTLSDR_STOCK_REVERT(m_lnaVthLow, "lnaVthLow")
+    RTLSDR_STOCK_REVERT(m_mixVthHigh, "mixVthHigh")
+    RTLSDR_STOCK_REVERT(m_mixVthLow, "mixVthLow")
+    RTLSDR_STOCK_REVERT(m_rfFiltPwr, "rfFiltPwr")
+    RTLSDR_STOCK_REVERT(m_rfFiltBypass, "rfFiltBypass")
+    RTLSDR_STOCK_REVERT(m_swAgcTargetDb, "swAgcTarget")
+    RTLSDR_STOCK_REVERT(m_swAgcTargetTenths, "swAgcTarget")
+    RTLSDR_STOCK_REVERT(m_swAgcProfile, "swAgcProfile")
+    RTLSDR_STOCK_REVERT(m_firProfile, "firProfile")
+    RTLSDR_STOCK_REVERT(m_firTaps, "firTaps")
+#undef RTLSDR_STOCK_REVERT
+}
+
 int RTLSDRInput::webapiSettingsPutPatch(
                 bool force,
                 const QStringList& deviceSettingsKeys,
@@ -885,24 +950,36 @@ int RTLSDRInput::webapiSettingsPutPatch(
     RTLSDRSettings settings = m_settings;
     QStringList keys = deviceSettingsKeys;
     webapiUpdateDeviceSettings(settings, deviceSettingsKeys, response);
+    const bool rawOk = hasRawRegisterAccess();
     // The stock `gain` key is the composite tuner gain used by MCP tune_gain and older API
-    // clients. Translate it into the explicit stage fields so it actually reaches the chip and
-    // the GUI/API response shows the resulting LNA, mixer and VGA values.
+    // clients. With raw register access translate it into the explicit stage fields so it
+    // reaches the chip and the response shows the resulting LNA, mixer and VGA values. With
+    // stock librtlsdr apply settings.m_gain directly through the standard tuner gain API.
     if (keys.contains("gain"))
     {
-        if (!(settings.m_swAgc && !settings.m_agc)) {
-            int lnaIdx = 0, mixIdx = 0, vgaWord = 0;
-            rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord);
-            if (!keys.contains("lnaGain")) settings.m_lnaGain = lnaIdx;
-            if (!keys.contains("lnaGainMode")) settings.m_lnaGainMode = true;
-            if (!keys.contains("mixGain")) settings.m_mixGain = mixIdx;
-            if (!keys.contains("mixGainMode")) settings.m_mixGainMode = false;
-            if (!keys.contains("vgaMode")) settings.m_vgaMode = true;
-            if (!keys.contains("rtlAgc")) settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, vgaWord);
-            for (const QString &k : QStringList{"lnaGain", "lnaGainMode", "mixGain", "mixGainMode", "vgaMode", "rtlAgc"}) {
-                if (!keys.contains(k)) keys.append(k);
+        if (rawOk) {
+            if (!(settings.m_swAgc && !settings.m_agc)) {
+                int lnaIdx = 0, mixIdx = 0, vgaWord = 0;
+                rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord);
+                if (!keys.contains("lnaGain")) settings.m_lnaGain = lnaIdx;
+                if (!keys.contains("lnaGainMode")) settings.m_lnaGainMode = true;
+                if (!keys.contains("mixGain")) settings.m_mixGain = mixIdx;
+                if (!keys.contains("mixGainMode")) settings.m_mixGainMode = false;
+                if (!keys.contains("vgaMode")) settings.m_vgaMode = true;
+                if (!keys.contains("rtlAgc")) settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, vgaWord);
+                for (const QString &k : QStringList{"lnaGain", "lnaGainMode", "mixGain", "mixGainMode", "vgaMode", "rtlAgc"}) {
+                    if (!keys.contains(k)) keys.append(k);
+                }
+            }
+        } else {
+            if (!keys.contains("lnaGainMode")) {
+                settings.m_lnaGainMode = true; // manual tuner gain mode for the stock API
+                keys.append("lnaGainMode");
             }
         }
+    }
+    if (!rawOk) {
+        rtlsdrEnforceStockFallback(settings, m_settings, true, &keys);
     }
     // The GUI message and the API response must carry the same values the backend will use, or
     // the displayed sample rate disagrees with the one actually in effect. Also pass any key
@@ -1104,10 +1181,11 @@ void RTLSDRInput::webapiFormatDeviceSettings(SWGSDRangel::SWGDeviceSettings& res
     response.getRtlSdrSettings()->setMixVthLow(settings.m_mixVthLow);
     response.getRtlSdrSettings()->setRfFiltPwr(settings.m_rfFiltPwr ? 1 : 0);
     response.getRtlSdrSettings()->setRfFiltBypass(settings.m_rfFiltBypass ? 1 : 0);
-    response.getRtlSdrSettings()->setSwAgc(settings.m_swAgc ? 1 : 0);
+    const bool rawOk = rtlsdrRawRegisterAccessAvailable();
+    response.getRtlSdrSettings()->setSwAgc((rawOk && settings.m_swAgc) ? 1 : 0);
     response.getRtlSdrSettings()->setSwAgcTarget(settings.m_swAgcTargetDb);
     response.getRtlSdrSettings()->setSwAgcProfile(settings.m_swAgcProfile);
-    response.getRtlSdrSettings()->setAgcMode(settings.m_agcMode);
+    response.getRtlSdrSettings()->setAgcMode(rawOk ? settings.m_agcMode : (int) RTLSDRSettings::AGC_MODE_OFF);
     response.getRtlSdrSettings()->setShowControls(settings.m_showControls);
     response.getRtlSdrSettings()->setFirProfile(settings.m_firProfile);
     if (response.getRtlSdrSettings()->getFirTaps()) {

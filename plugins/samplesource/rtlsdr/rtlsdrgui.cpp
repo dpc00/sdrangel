@@ -726,7 +726,9 @@ RTLSDRGui::RTLSDRGui(DeviceUISet *deviceUISet, QWidget* parent) :
 
 	m_gains = m_sampleSource->getGains();
     rtlsdr_tuner tunerType = m_sampleSource->getTunerType();
-    m_agcGainLadder = (tunerType == RTLSDR_TUNER_R820T) || (tunerType == RTLSDR_TUNER_R828D);
+    // The linear-dB ladder needs the raw R82xx/RTL2832U register exports. With stock
+    // librtlsdr use the stock driver gain list and the real stock gain value instead.
+    m_agcGainLadder = m_rawAccess && ((tunerType == RTLSDR_TUNER_R820T) || (tunerType == RTLSDR_TUNER_R828D));
 	displayGains();
 
     // Disable widgets not relevant for this tuner
@@ -937,10 +939,9 @@ void RTLSDRGui::displayGains()
 
     if (!m_gains.empty())
     {
-        // Stock front-end Gain slider: nearest driver gain value for current LNA/MIX indices.
-        const int lna = m_settings.m_lnaGain & 0x0f;
-        const int mix = m_settings.m_mixGain & 0x0f;
-        const int gainTenths = qRound((s_lnaGainDb(lna) + s_mixGainDb(mix)) * 10.0f);
+        // Stock front-end Gain slider: show the stock gain actually applied by librtlsdr
+        // (m_settings.m_gain is tenths of a dB on the driver's gain scale).
+        const int gainTenths = m_settings.m_gain;
         int dist = abs(gainTenths - m_gains[0]);
         int pos = 0;
         for (uint i = 1; i < m_gains.size(); i++) {
@@ -950,7 +951,7 @@ void RTLSDRGui::displayGains()
             }
         }
         const QSignalBlocker b(ui->gain);
-        ui->gainText->setText(tr("%1.%2").arg(m_gains[pos] / 10).arg(abs(m_gains[pos] % 10)));
+        ui->gainText->setText(tr("%1.%2 dB").arg(m_gains[pos] / 10).arg(abs(m_gains[pos] % 10)));
         ui->gain->setMaximum((int) (m_gains.size() - 1));
         ui->gain->setEnabled(true);
         ui->gain->setValue(pos);
@@ -1117,26 +1118,34 @@ void RTLSDRGui::on_ppm_valueChanged(int value)
 
 void RTLSDRGui::applyGainStaircase(int pos)
 {
-    int gain = 0, lna = 0, mix = 0, vgaWord = 0;
-    if (m_agcGainLadder)
+    if (!m_agcGainLadder)
     {
-        if (m_settings.m_swAgc) {
-            displayGains(); // SAGC owns all three stages
-            return;
-        }
-        if (pos < 0 || pos >= kRtlSdrAgcLadderSize) return;
-        const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos);
-        lna = step.lna;
-        mix = step.mix;
-        vgaWord = step.vgaWord;
-        gain = rtlSdrAgcLadderGainTenths(pos);
-    }
-    else
-    {
+        // Stock librtlsdr fallback: the slider indexes the driver's own gain list and the
+        // value sent is the real stock tuner gain (tenths of a dB). Raw stage fields are left
+        // untouched because there is no raw register access to back them.
         if (pos < 0 || pos >= (int) m_gains.size()) return;
-        gain = m_gains[pos];
-        r82xxTandemGainToIndices(gain, &lna, &mix);
+        const int gain = m_gains[pos];
+        ui->gainText->setText(tr("%1.%2 dB").arg(gain / 10).arg(abs(gain % 10)));
+        m_settings.m_gain = gain;
+        m_settings.m_lnaGainMode = true;    // manual tuner gain mode for the stock API
+        m_regEditHold.restart();
+        m_settingsKeys.append("gain");
+        m_settingsKeys.append("lnaGainMode");
+        sendSettings(200);
+        return;
     }
+
+    int gain = 0, lna = 0, mix = 0, vgaWord = 0;
+    if (m_settings.m_swAgc) {
+        displayGains(); // SAGC owns all three stages
+        return;
+    }
+    if (pos < 0 || pos >= kRtlSdrAgcLadderSize) return;
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos);
+    lna = step.lna;
+    mix = step.mix;
+    vgaWord = step.vgaWord;
+    gain = rtlSdrAgcLadderGainTenths(pos);
     {
         const QSignalBlocker b1(m_sLnaGain);
         const QSignalBlocker b2(m_sMixGain);
@@ -1149,11 +1158,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
         if (m_cMixMode) m_cMixMode->setChecked(false);
         if (ui->agc) ui->agc->setChecked(false);
     }
-    if (m_agcGainLadder) {
-        ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos), 0, 'f', 2));
-    } else {
-        ui->gainText->setText(tr("%1.%2").arg(gain / 10).arg(abs(gain % 10)));
-    }
+    ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos), 0, 'f', 2));
     m_settings.m_gain = gain;
     m_settings.m_lnaGain = lna;
     m_settings.m_lnaGainMode = true;    // manual
@@ -1165,7 +1170,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
     m_settingsKeys.append("lnaGainMode");
     m_settingsKeys.append("mixGain");
     m_settingsKeys.append("mixGainMode");
-    if (m_agcGainLadder && !m_settings.m_swAgc)
+    if (!m_settings.m_swAgc)
     {
         // Manual mode: the main Gain slider also drives the VGA pin word in tandem.
         m_settings.m_vgaMode = true;
@@ -2377,6 +2382,11 @@ void RTLSDRGui::applyShowControls()
 void RTLSDRGui::updateSwAgcReadback()
 {
     if (!m_rbSwAgc) return;
+    if (!m_rawAccess) {
+        // Stock librtlsdr has no register access: the software AGC is unavailable.
+        m_rbSwAgc->setText(QStringLiteral("--"));
+        return;
+    }
     // SAGC output is always shown, engaged or not, so it can be compared with the actual
     // VGA stage gain driven.
     {
@@ -2703,22 +2713,26 @@ void RTLSDRGui::updateRegisterReadback()
     }
 
     if (m_rbTotal && !deRunning) {
-        const int lnaIdx = r05 >= 0 ? (r05 & 0x0f) : (m_settings.m_lnaGain & 0x0f);
-        const int mixIdx = r07 >= 0 ? (r07 & 0x0f) : (m_settings.m_mixGain & 0x0f);
-        float lnaDb = s_lnaGainDb(qBound(0, lnaIdx, 15));
-        float mixDb = s_mixGainDb(qBound(0, mixIdx, 15));
-        bool approximate = false;
-        if (lnaAgc) {
-            if (probeLnaValid) lnaDb = probeLnaTenths / 10.0f;
-            else approximate = true;
+        if (!m_rawAccess) {
+            m_rbTotal->setText(tr("%1 dB (stock)").arg(m_settings.m_gain / 10.0f, 0, 'f', 1));
+        } else {
+            const int lnaIdx = r05 >= 0 ? (r05 & 0x0f) : (m_settings.m_lnaGain & 0x0f);
+            const int mixIdx = r07 >= 0 ? (r07 & 0x0f) : (m_settings.m_mixGain & 0x0f);
+            float lnaDb = s_lnaGainDb(qBound(0, lnaIdx, 15));
+            float mixDb = s_mixGainDb(qBound(0, mixIdx, 15));
+            bool approximate = false;
+            if (lnaAgc) {
+                if (probeLnaValid) lnaDb = probeLnaTenths / 10.0f;
+                else approximate = true;
+            }
+            if (mixAgc) {
+                if (probeMixValid) mixDb = probeMixTenths / 10.0f;
+                else approximate = true;
+            }
+            const float totalDb = lnaDb + mixDb + activeVgaDb;
+            m_rbTotal->setText(tr("%1%2 dB").arg(approximate ? QStringLiteral("~") : QString())
+                                           .arg(totalDb, 0, 'f', 2));
         }
-        if (mixAgc) {
-            if (probeMixValid) mixDb = probeMixTenths / 10.0f;
-            else approximate = true;
-        }
-        const float totalDb = lnaDb + mixDb + activeVgaDb;
-        m_rbTotal->setText(tr("%1%2 dB").arg(approximate ? QStringLiteral("~") : QString())
-                                       .arg(totalDb, 0, 'f', 2));
     }
     if (r0d >= 0) {
         m_rbLnaVth->setText(QString::number((r0d >> 4) & 0x0f));
@@ -2751,16 +2765,18 @@ void RTLSDRGui::updateRegisterReadback()
     // adjustable.
     if (m_cSwAgc) {
         const QSignalBlocker b(m_cSwAgc);
-        m_cSwAgc->setChecked(m_settings.m_swAgc);
+        m_cSwAgc->setChecked(m_rawAccess && m_settings.m_swAgc);
         m_cSwAgc->setEnabled(m_rawAccess);
     }
     if (m_sSwAgcTarget) {
         const int tenths = qBound(-600, m_settings.m_swAgcTargetTenths, 0);
         const QSignalBlocker b(m_sSwAgcTarget);
         m_sSwAgcTarget->setValue(tenths);
+        m_sSwAgcTarget->setEnabled(m_rawAccess);
         if (m_sSwAgcTargetBox) {
             const QSignalBlocker bb(m_sSwAgcTargetBox);
             m_sSwAgcTargetBox->setValue(tenths / 10.0);
+            m_sSwAgcTargetBox->setEnabled(m_rawAccess);
         }
     }
     if (m_comboSwAgcProfile) {
