@@ -2158,22 +2158,21 @@ bool RTLSDRThread::swAgcStart()
         return true;
     }
 
-    const int lnaCur = m_reg05.load() >= 0 ? (m_reg05.load() & 0x0f) : (m_settings.m_lnaGain & 0x0f);
-    const int mixCur = m_reg07.load() >= 0 ? (m_reg07.load() & 0x0f) : (m_settings.m_mixGain & 0x0f);
+    const int lnaCur = qBound(0, m_reg05.load() >= 0 ? (m_reg05.load() & 0x0f) : (m_settings.m_lnaGain & 0x0f), 15);
+    const int mixCur = qBound(0, m_reg07.load() >= 0 ? (m_reg07.load() & 0x0f) : (m_settings.m_mixGain & 0x0f), 14);
     int wordCur = m_pinWordActual.load();
     if (wordCur < kR82xxIfAgcRawMin || wordCur > kR82xxIfAgcRawMax) {
         wordCur = r82xxClampIfAgcRaw(m_swAgcValue.load());
     }
-    // ADS-B clip guard starts at maximum gain and backs off on actual peaks; other profiles
-    // start from the current stage position.
-    const int startPos = (m_swAgcProfile.load() == RTLSDRSettings::SWAGC_PROFILE_ADSB)
-            ? (kRtlSdrAgcLadderSize - 1)
-            : rtlSdrAgcLadderPosForStages(lnaCur, mixCur, wordCur);
-    const RtlSdrGainStep start = rtlSdrAgcLadderEntry(startPos);
+    // Start exactly at the current hardware stages so enabling SAGC (any profile) does not
+    // jump the gain. The loop then moves from the existing manual gain toward its target.
+    const int startLna = lnaCur;
+    const int startMix = mixCur;
+    const int startWord = wordCur;
 
-    // Apply the starting percentage-tandem stage values (unless a hardware AGC owns LNA or
-    // MIX), then connect the R820T VAGC pin (R0C[4]=1).
-    if (!swAgcApplyStages(start.lna, start.mix, start.vgaWord)) {
+    // Apply the starting stages (unless a hardware AGC owns LNA or MIX), then connect the
+    // R820T VAGC pin (R0C[4]=1).
+    if (!swAgcApplyStages(startLna, startMix, startWord)) {
         qWarning("RTLSDRThread::swAgcStart: could not write starting gain stages");
         return false;
     }
@@ -2182,22 +2181,22 @@ bool RTLSDRThread::swAgcStart()
         return false;
     }
 
-    m_swAgcGainDb.store(rtlsdrLnaGainDb(start.lna) + rtlsdrMixGainDb(start.mix)
-                        + r82xxIfAgcRawToGainDb(start.vgaWord));
-    m_swAgcLnaTarget.store(start.lna);
-    m_swAgcMixTarget.store(start.mix);
-    m_swAgcLnaApplied.store(start.lna);
-    m_swAgcMixApplied.store(start.mix);
-    m_swAgcValue.store(start.vgaWord);
-    m_swAgcApplied.store(start.vgaWord);
+    m_swAgcGainDb.store(rtlsdrLnaGainDb(startLna) + rtlsdrMixGainDb(startMix)
+                        + r82xxIfAgcRawToGainDb(startWord));
+    m_swAgcLnaTarget.store(startLna);
+    m_swAgcMixTarget.store(startMix);
+    m_swAgcLnaApplied.store(startLna);
+    m_swAgcMixApplied.store(startMix);
+    m_swAgcValue.store(startWord);
+    m_swAgcApplied.store(startWord);
     m_swAgcRmsSmooth = -120.0f;
     m_swAgcBlocks = 0;
     m_swAgcStepPeakDb = -120.0f;
     m_swAgcStepClipped = 0;
     m_swAgcStepSamples = 0;
     m_adsbClipGuard.reset();
-    m_swAgcDriven.store(start.vgaWord);
-    m_agcIfVal.store(start.vgaWord);
+    m_swAgcDriven.store(startWord);
+    m_agcIfVal.store(startWord);
     m_rawControlErrors.store(0);
     m_swAgcActive.store(true);
     readChipRegisters();
@@ -3059,6 +3058,14 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     // panel displays; without restoring them the chip can stay at the last SAGC value
     // (typically maximum gain after the ADS-B clip guard) while the UI shows a lower gain.
     const bool swAgcStopping = rawOk && !swAgcOn && m_swAgcActive.load();
+    if (swAgcStopping) {
+        // Stop the loop before writing the frozen stages so no late queued SAGC update can
+        // overwrite them after the manual stage registers are restored. The input layer has
+        // already copied the last applied LNA/MIX/VGA values into these settings.
+        m_centerTimer.stop();
+        adsbAgcStop();
+        swAgcStop(false);
+    }
     const bool setLna = settingsKeys.contains("lnaGain") || force || swAgcStopping;
     const bool setLnaMode = settingsKeys.contains("lnaGainMode") || force || swAgcStopping;
     const bool setMix = settingsKeys.contains("mixGain") || force || swAgcStopping;
@@ -3375,8 +3382,8 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
 
     if (swAgcOn && settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
             && (settingsKeys.contains("swAgcProfile") || settingsKeys.contains("swAgc") || force)) {
-        // ADS-B clip guard starts at maximum gain and only backs off when pulses clip.
-        m_swAgcGainDb.store(kRtlSdrAgcMaxDb);
+        // ADS-B clip guard starts from the current gain (no jump) and only backs off when
+        // pulses clip or peaks exceed the guard; reset its peak tracker on (re)selection.
         m_adsbClipGuard.reset();
     }
 

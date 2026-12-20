@@ -73,6 +73,9 @@ public:
     int getRtlAgcField(int index) const;
     int getRtlAgcIfVal() const;
     int getSwAgcDriven() const;
+    int getSwAgcLnaApplied() const;
+    int getSwAgcMixApplied() const;
+    int getSwAgcAppliedWord() const;
     int getSwAgcOutput() const;
     float getSwAgcOutputDb() const;
     void requestAgcGainProbe();

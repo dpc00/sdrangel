@@ -165,7 +165,7 @@ settled by an AGC as well as manual values `[code]`.
   `0.7 dB`; NFM `80/350/650`, deadband `0.05`, max step `0.8`; AM broadcast `1000/600/1100`,
   deadband `0.10`, max step `0.7`; Ham SSB `100/300/700`, deadband `0.05`, max step `0.8`;
   DAGC match `50/400/500`, deadband `0.05`, max step `0.8`; ADS-B clip guard (index 5)
-  ignores the RMS target entirely: it starts at maximum gain and regulates peak headroom. Any
+  ignores the RMS target entirely: it starts at the current gain and regulates peak headroom. Any
   ADC clipping, or a ~20 ms step peak >= -3.0 dBFS (worst peak and clipped count aggregated
   across every block in the step), drops gain by 2 dB with an 8-step (~0.16 s) holdoff; actual
   clipping is always acted on even in the holdoff. Otherwise gain rises smoothly only while the
@@ -705,7 +705,7 @@ findings in 13.3 and UI fixes in 13.4 still apply.
   percentage state. Each ~20 ms step maps the float dB target straight to the stages (only the
   final hardware stage write is quantized). RMS profiles use the existing slow time constants
   and 0.05 dB deadband.
-- **ADS-B clip guard (profile 5):** starts at maximum gain. Any ADC clip or 20 ms step peak
+- **ADS-B clip guard (profile 5):** starts at the current gain (no gain jump). Any ADC clip or 20 ms step peak
   >= -3.0 dBFS drops gain 2 dB with an ~0.16 s holdoff (clipping always acts even in holdoff).
   Otherwise gain rises smoothly only while the worst recent peak (slow decay ~1 dB/s) is below
   -4.5 dBFS, max 2.5 dB/s, and holds when the recent peak is at or above -4.5 dBFS. The

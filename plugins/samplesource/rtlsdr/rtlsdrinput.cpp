@@ -663,6 +663,18 @@ static void rtlsdrEnforceStockFallback(
         const RTLSDRSettings& previous,
         bool revertRawFields,
         QStringList *changedKeys);
+static void rtlsdrFreezeSwAgcStages(
+        RTLSDRSettings& settings,
+        const RTLSDRSettings& previous,
+        const QStringList& requestedKeys,
+        QStringList *changedKeys,
+        int appliedLna,
+        int appliedMix,
+        int appliedWord);
+static void rtlsdrKeepSwAgcStageOwnership(
+        RTLSDRSettings& settings,
+        const RTLSDRSettings& previous,
+        const QStringList& keys);
 
 bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QString>& settingsKeys, bool force)
 {
@@ -673,6 +685,12 @@ bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QS
     QStringList fallbackKeys;
     if (!hasRawRegisterAccess()) {
         rtlsdrEnforceStockFallback(settings, m_settings, !force, &fallbackKeys);
+    } else {
+        // Turning SAGC off must freeze the last stages the loop applied, not revert to old
+        // manual positions; while SAGC owns the stages raw stage edits are ignored.
+        rtlsdrFreezeSwAgcStages(settings, m_settings, settingsKeys, &fallbackKeys,
+                getSwAgcLnaApplied(), getSwAgcMixApplied(), getSwAgcAppliedWord());
+        rtlsdrKeepSwAgcStageOwnership(settings, m_settings, settingsKeys);
     }
 
     // Keep values the device cannot use out of the pipeline, and out of the GUI and the API
@@ -946,6 +964,69 @@ static void rtlsdrEnforceStockFallback(
 #undef RTLSDR_STOCK_REVERT
 }
 
+// When SAGC is switched off (or DAGC is turned on, which stops SAGC), the hardware keeps the
+// last stages the loop applied. Carry those applied values into the settings and keys so the
+// GUI, WebAPI and thread all freeze the same LNA/MIX/VGA values instead of restoring the old
+// pre-SAGC manual positions.
+static void rtlsdrFreezeSwAgcStages(
+        RTLSDRSettings& settings,
+        const RTLSDRSettings& previous,
+        const QStringList& requestedKeys,
+        QStringList *changedKeys,
+        int appliedLna,
+        int appliedMix,
+        int appliedWord)
+{
+    const bool wasOn = previous.m_swAgc && !previous.m_agc;
+    const bool nowOn = settings.m_swAgc && !settings.m_agc;
+    if (!wasOn || nowOn) {
+        return;
+    }
+    auto mark = [&](const QString& key) {
+        if (changedKeys && !changedKeys->contains(key)) changedKeys->append(key);
+    };
+    if (!requestedKeys.contains(QStringLiteral("lnaGain"))) {
+        if (appliedLna >= 0 && appliedLna <= 15) {
+            settings.m_lnaGain = appliedLna;
+            mark(QStringLiteral("lnaGain"));
+        }
+    }
+    if (!requestedKeys.contains(QStringLiteral("mixGain"))) {
+        if (appliedMix >= 0 && appliedMix <= 15) {
+            settings.m_mixGain = appliedMix;
+            mark(QStringLiteral("mixGain"));
+        }
+    }
+    if (!requestedKeys.contains(QStringLiteral("rtlAgc"))) {
+        if (appliedWord >= kR82xxIfAgcRawMin && appliedWord <= kR82xxIfAgcRawMax) {
+            settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, appliedWord);
+            mark(QStringLiteral("rtlAgc"));
+        }
+    }
+    if (!requestedKeys.contains(QStringLiteral("vgaMode"))) {
+        settings.m_vgaMode = true;
+        mark(QStringLiteral("vgaMode"));
+    }
+}
+
+// While SAGC remains active it owns the LNA, MIX and VGA stage fields; raw stage edits through
+// the WebAPI or a stale GUI message are ignored (AGC mode bits remain editable so the hardware
+// LNA/MIX AGC checkboxes still work while SAGC is on).
+static void rtlsdrKeepSwAgcStageOwnership(
+        RTLSDRSettings& settings,
+        const RTLSDRSettings& previous,
+        const QStringList& keys)
+{
+    const bool wasOn = previous.m_swAgc && !previous.m_agc;
+    const bool nowOn = settings.m_swAgc && !settings.m_agc;
+    if (!wasOn || !nowOn) {
+        return;
+    }
+    if (keys.contains(QStringLiteral("lnaGain"))) settings.m_lnaGain = previous.m_lnaGain;
+    if (keys.contains(QStringLiteral("mixGain"))) settings.m_mixGain = previous.m_mixGain;
+    if (keys.contains(QStringLiteral("rtlAgc"))) settings.m_rtlAgc = previous.m_rtlAgc;
+}
+
 int RTLSDRInput::webapiSettingsPutPatch(
                 bool force,
                 const QStringList& deviceSettingsKeys,
@@ -986,6 +1067,10 @@ int RTLSDRInput::webapiSettingsPutPatch(
     }
     if (!rawOk) {
         rtlsdrEnforceStockFallback(settings, m_settings, true, &keys);
+    } else {
+        rtlsdrFreezeSwAgcStages(settings, m_settings, keys, &keys,
+                getSwAgcLnaApplied(), getSwAgcMixApplied(), getSwAgcAppliedWord());
+        rtlsdrKeepSwAgcStageOwnership(settings, m_settings, deviceSettingsKeys);
     }
     // The GUI message and the API response must carry the same values the backend will use, or
     // the displayed sample rate disagrees with the one actually in effect. Also pass any key
@@ -1497,6 +1582,9 @@ int RTLSDRInput::getReg0e() const { return m_rtlSDRThread ? m_rtlSDRThread->reg0
 int RTLSDRInput::getRtlAgcField(int index) const { return m_rtlSDRThread ? m_rtlSDRThread->rtlAgcField(index) : -1; }
 int RTLSDRInput::getRtlAgcIfVal() const { return m_rtlSDRThread ? m_rtlSDRThread->rtlAgcIfVal() : -1; }
 int RTLSDRInput::getSwAgcDriven() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcDriven() : -99999; }
+int RTLSDRInput::getSwAgcLnaApplied() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcLnaApplied() : -1; }
+int RTLSDRInput::getSwAgcMixApplied() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcMixApplied() : -1; }
+int RTLSDRInput::getSwAgcAppliedWord() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcAppliedWord() : -99999; }
 int RTLSDRInput::getSwAgcOutput() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcOutput() : -99999; }
 float RTLSDRInput::getSwAgcOutputDb() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcGainDb() : -1.0f; }
 void RTLSDRInput::requestAgcGainProbe() { if (m_rtlSDRThread) m_rtlSDRThread->requestAgcGainProbe(); }
