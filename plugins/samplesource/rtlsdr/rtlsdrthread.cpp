@@ -2037,7 +2037,11 @@ bool RTLSDRThread::swAgcStart()
     if (wordCur < kR82xxIfAgcRawMin || wordCur > kR82xxIfAgcRawMax) {
         wordCur = r82xxClampIfAgcRaw(m_swAgcValue.load());
     }
-    const int startPos = rtlSdrAgcLadderPosForStages(lnaCur, mixCur, wordCur);
+    // ADS-B clip guard starts at maximum gain and backs off on actual peaks; other profiles
+    // start from the current stage position.
+    const int startPos = (m_swAgcProfile.load() == RTLSDRSettings::SWAGC_PROFILE_ADSB)
+            ? (kRtlSdrAgcLadderSize - 1)
+            : rtlSdrAgcLadderPosForStages(lnaCur, mixCur, wordCur);
     const RtlSdrGainStep start = rtlSdrAgcLadderEntry(startPos);
 
     // Apply the starting percentage-tandem stage values (unless a hardware AGC owns LNA or
