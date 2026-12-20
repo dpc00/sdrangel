@@ -772,3 +772,41 @@ findings in 13.3 and UI fixes in 13.4 still apply.
   (Window/Pk/RMS/Clip) within the dock width at 364 px.
 - Main Gain readout and Total gain use dB; VGA row includes its range percentage; AGC rows
   include index/percentage then deduced dB+percentage after `T`; SAGC target uses tenths spin box.
+
+## 15. Torture / stress test findings (2026-12-20)
+
+Run on the integrated Windows x64 test build (master + all open PRs) with the SAGC raw-USB
+traffic reduction in commit `b848eddcf`. RTL-SDR R820T (Nooelec NESDR SMArt v5), live antenna,
+FM broadcast and ADS-B 1090 MHz, driven through the WebAPI while recording device reports and
+`sdrangel-stderr.log` (`i2c wr failed`, `failed with -9/-5`, `rollback`, `device lost`).
+
+| Test | Result | Evidence / notes |
+|---|---|---|
+| **FM SAGC soak, 4 min** | PASS | 240/240 samples `rawRegisterAccess=1`; zero new I2C/NACK/rollback/device-lost lines; RMS -11.62 dBFS mean, stdev 0.39; one transient clip burst max 3.21% window clip (peak +0.1 dBFS). |
+| **Tuning storm: 101 hops, 88-108 MHz, SAGC FM on** | PASS | 101/101 frequencies verified by readback; `raw=1` throughout; zero log errors. |
+| **Parameter churn: 55 ops** (RF bandwidth, sample rate, FIR profile, RF filter bypass, DAGC/SAGC toggles, profiles/targets, stage fields, AGC modes) | PASS | All readbacks valid, `raw=1` throughout, zero log errors. |
+| **Reload storm via WebAPI `PUT /deviceset/0/device` + `POST .../run`** | **RAPID RELOADS FAIL** | 0.35 s between cycles crashed SDRangel in `sdrbase.dll` (`0xc0000005`) after 2-3 cycles, with `QMdiArea::removeSubWindow` warnings and a sample-FIFO overflow just before. This is a core/UI reload race, not an `inputrtlsdr` crash. After the crash Windows left the NESDR in "device cannot start" (code 10) until unplug/replug. Slower cycles (2.5 s settle before Run) passed 3/3 with `raw=1` and zero errors. **Do not drive reload faster than the UI/engine completes it; after a crash, replug the dongle.** |
+| **SAGC stress:** target -30..0 dBFS; FM/NFM/AM/SSB/DAGC profiles | PASS | RMS tracked targets (at -30..-9 within ~0.2-0.5 dB; above -9 input/ADC headroom limits RMS near -6.8); clip 0% up to -9 target, 0.02-0.13% at -6/0 targets; profiles held -11.7..-12.3 dBFS; one transient `-9` retried. FM SAGC profile is 0; ADS-B profile 5 regulates peaks near -4.5 dBFS, not RMS. |
+| **Full gain torture:** 0-99.6 dB in 0.1 dB forward and reverse + 45.00-47.00 dB in 0.01 dB, SAGC/DAGC/LNA/MIX AGC off | PASS | 2,194/2,194 register matches, `raw=1` every point; total-gain error vs target mean -0.0000 dB, max abs 0.0042 dB; fine 0.01 dB segment max abs 0.0027 dB; zero log errors. |
+| **ADS-B/FM alternation** | PARTIAL / UNRESOLVED | Three cycles 1090 MHz ADS-B clip guard (profile 5) <-> 98.5 MHz FM (profile 0). `raw=1` every cycle, FM recovered to -12.0 dBFS / 0% clip with pilot lock. A dynamically added default ADSBDemod channel (rfBandwidth 2.4 MS/s) showed 470,349 correlators with 100% `preambleFails` and 0 decoded frames/aircraft; this was not reproduced against the saved ADS-B preset, so it is not established whether it was RF/signal, preset settings or channel-init order. Alternation also produced 3 I2C / ~8 retried `-9` lines. Retest with the saved ADS-B configuration before drawing conclusions. |
+| **Short-term stability** | OBSERVED | After all tests, app alive, FM 98.5 MHz SAGC -12 dBFS, raw=1, registers valid, RMS -11.9..-12.0 dBFS, clip 0%; 1 retried log error in 10 s; ~918 handles / ~323 MB working set. This is a snapshot, not a formal leak test. |
+
+**Operating notes for testers:**
+- On FM always select SAGC profile **FM broadcast** (index 0) with target -12 dBFS; the ADS-B
+  clip-guard profile (index 5) is peak-regulating and is not an RMS FM AGC.
+- SAGC target 0 to -6 dBFS intentionally drives the ADC close to/into clipping on FM; use -12
+  dBFS for clean reception.
+- The SAGC live path now skips the R82xx block read unless LNA/MIX changed and writes only changed
+  IF_AGC bytes using cached state, falling back to the full verified safe-order write on any
+  inconsistency/failure. Persistent raw-control failures are counted; stop/reload abandons a
+  poisoned handle instead of calling `rtlsdr_close` (prevents the libusb-1.0 close crash), and
+  the health check stops a non-responding device.
+- Occasional single raw `-9` control-transfer failures still retry successfully during heavy
+  retune/profile churn; they are not by themselves a wedge. Never force-kill a process holding
+  the dongle; power down by closing the device set/app, and unplug/replug after a crash or if
+  Windows reports code 10.
+- Stock librtlsdr fallback behavior is documented in section 3.4/README; the full feature set
+  requires the librtlsdr raw-register exports of rtlsdrblog/rtl-sdr-blog#93.
+- Audio Scope display lag growing over time is in the upstream Demod Analyzer Audio Scope
+  processor (reported as f4exb/sdrangel#3384); reloading Demod Analyzer clears it temporarily.
+  It is not an RTL-SDR device timing issue.
