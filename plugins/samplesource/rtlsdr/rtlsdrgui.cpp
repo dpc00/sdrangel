@@ -104,6 +104,31 @@ static inline int s_vgaPercent(int word)
     const int w = r82xxClampIfAgcRaw(word);
     return (int) std::lround((double) r82xxIfAgcRawToGainDb(w) * 100.0 / (double) kRtlSdrVgaMaxDb);
 }
+static inline int s_lnaIndexFromPercent(int pct)
+{
+    const float target = (float) qBound(0, pct, 100) * 0.01f * kRtlSdrLnaMaxDb;
+    int best = 0; float bestDist = 1e9f;
+    for (int i = 0; i <= kRtlSdrGainMaxLnaIndex; i++) {
+        const float d = std::fabs(rtlsdrLnaGainDb(i) - target);
+        if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+}
+static inline int s_mixIndexFromPercent(int pct)
+{
+    const float target = (float) qBound(0, pct, 100) * 0.01f * kRtlSdrMixMaxDb;
+    int best = 0; float bestDist = 1e9f;
+    for (int i = 0; i <= kRtlSdrGainMaxMixIndex; i++) {
+        const float d = std::fabs(rtlsdrMixGainDb(i) - target);
+        if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+}
+static inline int s_vgaWordFromPercent(int pct)
+{
+    const float gain = (float) qBound(0, pct, 100) * 0.01f * kRtlSdrVgaMaxDb;
+    return r82xxGainDbToIfAgcRaw(gain);
+}
 
 // Fixed-width monospace readback: value (5), dB (7), percent (4), separated by spaces.
 // Every field stays in the same screen position as the numbers change.
@@ -875,7 +900,7 @@ void RTLSDRGui::displayGains()
             if (r05 >= 0) lna = r05 & 0x0f;
             if (r07 >= 0) mix = r07 & 0x0f;
         }
-        int vgaWord = m_sVgaCode ? m_sVgaCode->value() : pinWordFromSettings(m_settings.m_rtlAgc);
+        int vgaWord = pinWordFromSettings(m_settings.m_rtlAgc);
         if (m_settings.m_swAgc && m_sampleSource) {
             const int driven = m_sampleSource->getSwAgcDriven();
             if (driven >= kR82xxIfAgcRawMin) vgaWord = driven;
@@ -901,8 +926,10 @@ void RTLSDRGui::displayGains()
         const float totalDb = lnaDb + mixDb + r82xxIfAgcRawToGainDb(vgaWord);
         const QSignalBlocker b(ui->gain);
         ui->gainText->setText(tr("%1%2 dB").arg(approx ? QStringLiteral("~") : QString())
-                                          .arg(totalDb, 0, 'f', 1));
+                                          .arg(totalDb, 0, 'f', 2));
         ui->gain->setMaximum(kRtlSdrAgcLadderSize - 1);
+        ui->gain->setSingleStep(1);    // 0.01 dB
+        ui->gain->setPageStep(100);    // 1.00 dB
         ui->gain->setEnabled(!m_settings.m_swAgc);
         ui->gain->setValue(pos);
         return;
@@ -1116,14 +1143,14 @@ void RTLSDRGui::applyGainStaircase(int pos)
         const QSignalBlocker b3(m_cLnaMode);
         const QSignalBlocker b4(m_cMixMode);
         const QSignalBlocker b5(ui->agc);
-        if (m_sLnaGain) m_sLnaGain->setValue(lna);
-        if (m_sMixGain) m_sMixGain->setValue(mix);
+        if (m_sLnaGain) m_sLnaGain->setValue(s_lnaPercent(lna));
+        if (m_sMixGain) m_sMixGain->setValue(s_mixPercent(mix));
         if (m_cLnaMode) m_cLnaMode->setChecked(false);
         if (m_cMixMode) m_cMixMode->setChecked(false);
         if (ui->agc) ui->agc->setChecked(false);
     }
     if (m_agcGainLadder) {
-        ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos), 0, 'f', 1));
+        ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos), 0, 'f', 2));
     } else {
         ui->gainText->setText(tr("%1.%2").arg(gain / 10).arg(abs(gain % 10)));
     }
@@ -1145,8 +1172,8 @@ void RTLSDRGui::applyGainStaircase(int pos)
         m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, vgaWord);
         if (m_sVgaCode) {
             const QSignalBlocker b(m_sVgaCode);
-            m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
-            m_sVgaCode->setValue(vgaWord);
+            m_sVgaCode->setRange(0, 100);
+            m_sVgaCode->setValue(s_vgaPercent(vgaWord));
         }
         m_settingsKeys.append("vgaMode");
         m_settingsKeys.append("rtlAgc");
@@ -1628,19 +1655,19 @@ void RTLSDRGui::setupRegisterPanel()
     m_cRfFilt->setChecked(m_settings.m_rfFiltBypass);
     m_cRfFilt->setToolTip(tr("RF filter bypass (R26[7:6]). Automatically follows the tuner's original band table when tuning: tracking filter in circuit below 310 MHz, bypassed at 310 MHz and above. Checked = bypass, unchecked = filter in path; toggling overrides the current setting. Write-only; the box shows the setting."));
     rfRowLayout->addWidget(m_cRfFilt);
-    // SAGC switch: when on, its 14-bit output is routed to the VGA input; when off, the VGA
-    // slider determines the VGA input. Output readout is always shown.
+    // SAGC switch: when on, its floating-point dB gain output drives the shared LNA/MIX/VGA
+    // ladder; when off, the manual sliders determine the stage gains. Output readout is always shown.
     rfRowLayout->addStretch(1);
     m_cSwAgc = new QCheckBox(rfRow);
     m_cSwAgc->setChecked(m_settings.m_swAgc);
-    m_cSwAgc->setToolTip(tr("SAGC switch. ON routes the SAGC 14-bit output to the VGA input; OFF lets the VGA slider drive the VGA input."));
+    m_cSwAgc->setToolTip(tr("SAGC switch. ON feeds the SAGC floating-point gain output to the LNA/MIX/VGA ladder; OFF returns control to the manual sliders."));
     rfRowLayout->addWidget(m_cSwAgc);
     rfRowLayout->addWidget(new QLabel(tr("SAGC"), rfRow));
     m_rbSwAgc = new QLabel(QStringLiteral("--"), rfRow);
     m_rbSwAgc->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
     m_rbSwAgc->setFixedWidth(104);
     m_rbSwAgc->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_rbSwAgc->setToolTip(tr("SAGC output word; the VGA row shows the actual value driven into the RTL2832U IF_AGC_MAN input / VGA pin."));
+    m_rbSwAgc->setToolTip(tr("SAGC floating-point gain output in dB. The VGA row shows the stage gain and percentage driven through the spline-linearized ladder."));
     rfRowLayout->addWidget(m_rbSwAgc);
     rfRowLayout->addStretch(1);
     // The combined LNA+MIX hardware AGC checkbox is removed: the separate LNA and MIX AGC
@@ -1671,7 +1698,7 @@ void RTLSDRGui::setupRegisterPanel()
             m_settings.m_swAgc = false;
             m_settings.m_agcMode = RTLSDRSettings::AGC_MODE_OFF;
             if (swWasOn) {
-                const int word = m_sVgaCode ? qBound(kR82xxIfAgcRawMin, m_sVgaCode->value(), kR82xxIfAgcRawMax)
+                const int word = m_sVgaCode ? s_vgaWordFromPercent(m_sVgaCode->value())
                                             : pinWordFromSettings(m_settings.m_rtlAgc);
                 m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, word);
                 m_settingsKeys.append("rtlAgc");
@@ -1699,7 +1726,7 @@ void RTLSDRGui::setupRegisterPanel()
         m_settings.m_agcMode = on ? RTLSDRSettings::AGC_MODE_SOFTWARE_PIN : RTLSDRSettings::AGC_MODE_OFF;
         m_settings.m_vgaMode = true;
         if (!on) {
-            const int word = m_sVgaCode ? qBound(kR82xxIfAgcRawMin, m_sVgaCode->value(), kR82xxIfAgcRawMax)
+            const int word = m_sVgaCode ? s_vgaWordFromPercent(m_sVgaCode->value())
                                         : pinWordFromSettings(m_settings.m_rtlAgc);
             m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, word);
             m_settingsKeys.append("rtlAgc");
@@ -1760,7 +1787,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboSwAgcProfile->addItem(tr("DAGC match"));
     m_comboSwAgcProfile->addItem(tr("ADS-B clip guard"));
     m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
-    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target: it holds maximum gain for weak aircraft pulses and backs off when clipping or peaks reach -3 dBFS over all blocks in each step, then smoothly ramps back to full gain over about 6 s after 1 s clean. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
+    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and is deliberately simple: when any sample clips or a pulse peak reaches -3 dBFS it drops the gain by 2 dB; otherwise the gain is held, and only after about 10 s clean does it step up 0.5 dB. There is no automatic ramp back into the signal, so the gain does not bounce up and down. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
     feGrid->addWidget(m_comboSwAgcProfile, 2, 1, 1, 2);
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_swAgcProfile = idx;
@@ -1850,11 +1877,11 @@ void RTLSDRGui::setupRegisterPanel()
     // One row per gain stage: gain slider, its AGC/pin mode checkbox and value readback.
     // R05[3:0] LNA_GAIN, R05[4] LNA_GAIN_MODE (0 = AGC, 1 = manual)
     bucket = nullptr;
-    stageRow(tr("LNA"), &m_sLnaGain, 0, 15, m_settings.m_lnaGain,
+    stageRow(tr("LNA"), &m_sLnaGain, 0, 100, s_lnaPercent(m_settings.m_lnaGain),
              &m_cLnaMode, tr("AGC"), !m_settings.m_lnaGainMode,
              tr("Checked = LNA AGC on (R05[4] = 0)"), &m_rbLnaGain);
     connect(m_sLnaGain, &QSlider::valueChanged, this, [this](int v) {
-        m_settings.m_lnaGain = v; m_regEditHold.restart(); m_settingsKeys.append("lnaGain"); sendSettings(200);
+        m_settings.m_lnaGain = s_lnaIndexFromPercent(v); m_regEditHold.restart(); m_settingsKeys.append("lnaGain"); sendSettings(200);
     });
     connect(m_cLnaMode, &QCheckBox::stateChanged, this, [this](int state) {
         m_settings.m_lnaGainMode = (state != Qt::Checked);   // bit 4 = 1 means manual
@@ -1863,11 +1890,11 @@ void RTLSDRGui::setupRegisterPanel()
     });
 
     // R07[3:0] MIX_GAIN, R07[4] MIXGAIN_MODE (1 = AGC)
-    stageRow(tr("MIX"), &m_sMixGain, 0, 15, m_settings.m_mixGain,
+    stageRow(tr("MIX"), &m_sMixGain, 0, 100, s_mixPercent(m_settings.m_mixGain),
              &m_cMixMode, tr("AGC"), m_settings.m_mixGainMode,
              tr("Checked = mixer AGC on (R07[4] = 1)"), &m_rbMixGain);
     connect(m_sMixGain, &QSlider::valueChanged, this, [this](int v) {
-        m_settings.m_mixGain = v; m_regEditHold.restart(); m_settingsKeys.append("mixGain"); sendSettings(200);
+        m_settings.m_mixGain = s_mixIndexFromPercent(v); m_regEditHold.restart(); m_settingsKeys.append("mixGain"); sendSettings(200);
     });
     connect(m_cMixMode, &QCheckBox::stateChanged, this, [this](int state) {
         m_settings.m_mixGainMode = (state == Qt::Checked);
@@ -1877,12 +1904,12 @@ void RTLSDRGui::setupRegisterPanel()
 
     // R0C[3:0] VGA_CODE, R0C[4] VGA_MODE (1 = IF gain from the VAGC pin). With the pin on, the
     // effective VGA gain control is the 14-bit RTL2832U IF_AGC_MAN_VAL word (page 1 0x0C/0x0D).
-    stageRow(tr("VGA"), &m_sVgaCode, kR82xxIfAgcRawMin, kR82xxIfAgcRawMax,
-             pinWordFromSettings(m_settings.m_rtlAgc),
+    stageRow(tr("VGA"), &m_sVgaCode, 0, 100,
+             s_vgaPercent(pinWordFromSettings(m_settings.m_rtlAgc)),
              nullptr, QString(), false, QString(), &m_rbVgaCode);
     connect(m_sVgaCode, &QSlider::valueChanged, this, [this](int v) {
         m_settings.m_vgaMode = true;
-        m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, v);
+        m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, s_vgaWordFromPercent(v));
         m_regEditHold.restart();
         m_settingsKeys.append("vgaMode");
         m_settingsKeys.append("rtlAgc");
@@ -2129,19 +2156,19 @@ void RTLSDRGui::setupRegisterPanel()
 
     // Short tooltips: what each register field is.
     if (m_sLnaGain) {
-        m_sLnaGain->setToolTip(tr("LNA gain index (register 05 bits 3:0). With LNA AGC on the loop controls the gain."));
+        m_sLnaGain->setToolTip(tr("LNA gain percentage of maximum; snaps to the nearest LNA index (register 05 bits 3:0). With LNA AGC on the loop controls the gain."));
     }
     if (m_cLnaMode) {
         m_cLnaMode->setToolTip(tr("LNA AGC (register 05 bit 4)."));
     }
     if (m_sMixGain) {
-        m_sMixGain->setToolTip(tr("Mixer gain index (register 07 bits 3:0). Index 14 is the maximum; 15 is 0.8 dB lower on the R820T."));
+        m_sMixGain->setToolTip(tr("Mixer gain percentage of maximum; snaps to the nearest mixer index (register 07 bits 3:0). Index 14 is the maximum."));
     }
     if (m_cMixMode) {
         m_cMixMode->setToolTip(tr("Mixer AGC (register 07 bit 4)."));
     }
     if (m_sVgaCode) {
-        m_sVgaCode->setToolTip(tr("14-bit signed IF_AGC_MAN word (-8192..8191) on RTL2832U page 1 0x0C/0x0D. Moving this slider selects VAGC pin mode (R0C[4]=1); the dB figure comes from the reference R820T VGA curve."));
+        m_sVgaCode->setToolTip(tr("VGA gain percentage of maximum, linearized through the reference R820T VGA spline; the register write uses the RTL2832U IF_AGC_MAN values that realize that gain. Moving this slider selects VAGC pin mode (R0C[4]=1)."));
     }
     if (m_sLnaVthHigh) {
         m_sLnaVthHigh->setToolTip(tr("LNA AGC detector threshold, high nibble (register 0D)."));
@@ -2340,23 +2367,23 @@ void RTLSDRGui::applyShowControls()
 }
 
 
-// SAGC: the device thread measures sample RMS and clipping and drives the RTL2832U
-// IF_AGC_MAN 14-bit value (page 1 0x0C/0x0D) into the R820T VAGC pin. Its output state is
-// computed continuously; when the SAGC switch is on that output is routed to the VGA pin,
-// and when off the last word is frozen as the manual VGA setting. This slot only displays
-// the loop's command word and, while SAGC is on, the verified value driven into the pin; it
-// does not run the control loop.
+// SAGC: the device thread measures sample RMS and clipping and produces a floating-point
+// gain output in dB. That gain drives the shared linear-dB ladder (LNA/MIX indices plus the
+// spline-linearized VGA stage); only the final hardware write is converted to the VGA word
+// that feeds the R820T VAGC pin. When the SAGC switch is on that output is routed to the
+// stages, and when off the manual sliders control them. This slot only displays the loop's
+// floating-point output and, while SAGC is on, the verified stage value driven into the pin;
+// it does not run the control loop.
 void RTLSDRGui::updateSwAgcReadback()
 {
     if (!m_rbSwAgc) return;
     // SAGC output is always shown, engaged or not, so it can be compared with the actual
-    // VGA-pin input value.
+    // VGA stage gain driven.
     {
-        const int output = m_sampleSource->getSwAgcOutput();
-        m_rbSwAgc->setText(output >= kR82xxIfAgcRawMin
-            ? tr("%1 %2dB").arg(output).arg(r82xxIfAgcRawToGainDb(output), 0, 'f', 1)
+        const float outputDb = m_sampleSource->getSwAgcOutputDb();
+        m_rbSwAgc->setText(outputDb >= 0.0f
+            ? tr("%1 dB").arg(outputDb, 0, 'f', 2)
             : tr("--"));
-        m_rbSwAgc->setToolTip(tr("SAGC output word; the VGA row shows the actual value driven into the RTL2832U IF_AGC_MAN input / VGA pin."));
     }
     const bool pinAgc = m_settings.m_swAgc;
     if (pinAgc) {
@@ -2366,13 +2393,13 @@ void RTLSDRGui::updateSwAgcReadback()
             if (m_rbVgaCode) {
                 m_rbVgaCode->setText(stageReadbackText(
                     QString::number(driven),
-                    QString::number(gainDb, 'f', 1) + QStringLiteral("dB"),
+                    QString::number(gainDb, 'f', 2) + QStringLiteral("dB"),
                     QString::number(s_vgaPercent(driven)) + QStringLiteral("%")));
             }
             if (m_sVgaCode) {
                 const QSignalBlocker b(m_sVgaCode);
-                m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
-                m_sVgaCode->setValue(driven);
+                m_sVgaCode->setRange(0, 100);
+                m_sVgaCode->setValue(s_vgaPercent(driven));
             }
         }
     }
@@ -2409,10 +2436,10 @@ void RTLSDRGui::updateRegisterReadback()
     {
         const int idx = r05 & 0x0f;
         const bool agc = (r05 & 0x10) == 0;
-        if (followChip && r05 != m_lastR05 && (idx != m_sLnaGain->value() || agc != m_cLnaMode->isChecked()))
+        if (followChip && r05 != m_lastR05 && (s_lnaPercent(idx) != m_sLnaGain->value() || agc != m_cLnaMode->isChecked()))
         {
             const QSignalBlocker b1(m_sLnaGain); const QSignalBlocker b2(m_cLnaMode);
-            m_sLnaGain->setValue(idx);
+            m_sLnaGain->setValue(s_lnaPercent(idx));
             m_cLnaMode->setChecked(agc);
             m_settings.m_lnaGain = idx;
             m_settings.m_lnaGainMode = !agc;
@@ -2424,10 +2451,10 @@ void RTLSDRGui::updateRegisterReadback()
     {
         const int idx = r07 & 0x0f;
         const bool agc = (r07 & 0x10) != 0;
-        if (followChip && r07 != m_lastR07 && (idx != m_sMixGain->value() || agc != m_cMixMode->isChecked()))
+        if (followChip && r07 != m_lastR07 && (s_mixPercent(idx) != m_sMixGain->value() || agc != m_cMixMode->isChecked()))
         {
             const QSignalBlocker b1(m_sMixGain); const QSignalBlocker b2(m_cMixMode);
-            m_sMixGain->setValue(idx);
+            m_sMixGain->setValue(s_mixPercent(idx));
             m_cMixMode->setChecked(agc);
             m_settings.m_mixGain = idx;
             m_settings.m_mixGainMode = agc;
@@ -2440,7 +2467,7 @@ void RTLSDRGui::updateRegisterReadback()
         if (followChip && r0c != m_lastR0c)
         {
             const QSignalBlocker b1(m_sVgaCode);
-            m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
+            m_sVgaCode->setRange(0, 100);
             m_settings.m_vgaMode = (r0c & 0x10) != 0;
         }
         if (followChip) m_lastR0c = r0c;
@@ -2518,8 +2545,8 @@ void RTLSDRGui::updateRegisterReadback()
             m_settings.m_mixGain = resMix;
             m_settings.m_mixGainMode = false;
 
-            m_sLnaGain->setValue(resLna);
-            m_sMixGain->setValue(resMix);
+            m_sLnaGain->setValue(s_lnaPercent(resLna));
+            m_sMixGain->setValue(s_mixPercent(resMix));
             m_cLnaMode->setChecked(false);
             m_cMixMode->setChecked(false);
 
@@ -2529,7 +2556,7 @@ void RTLSDRGui::updateRegisterReadback()
             m_settingsKeys.append("mixGainMode");
 
             m_settings.m_vgaCode = resVga;
-            m_sVgaCode->setValue(resVga);
+            m_sVgaCode->setValue(s_vgaPercent(resVga));
             m_settingsKeys.append("vgaCode");
             if (!m_settings.m_swAgc) {
                 m_settings.m_vgaMode = false;
@@ -2662,14 +2689,14 @@ void RTLSDRGui::updateRegisterReadback()
         }
         if (followChip) {
             const QSignalBlocker b(m_sVgaCode);
-            m_sVgaCode->setRange(kR82xxIfAgcRawMin, kR82xxIfAgcRawMax);
-            m_sVgaCode->setValue(word);
+            m_sVgaCode->setRange(0, 100);
+            m_sVgaCode->setValue(s_vgaPercent(word));
         }
         m_rbVgaCode->setText(stageReadbackText(
             QString::number(word),
-            QString::number(r82xxIfAgcRawToGainDb(word), 'f', 1) + QStringLiteral("dB"),
+            QString::number(r82xxIfAgcRawToGainDb(word), 'f', 2) + QStringLiteral("dB"),
             QString::number(s_vgaPercent(word)) + QStringLiteral("%")));
-        m_sVgaCode->setToolTip(tr("14-bit signed IF_AGC_MAN word (-8192..8191) on RTL2832U page 1 0x0C/0x0D. Moving this slider selects VAGC pin mode (R0C[4]=1); the dB figure comes from the reference R820T VGA curve."));
+        m_sVgaCode->setToolTip(tr("VGA gain percentage of maximum, linearized through the reference R820T VGA spline; the register write uses the RTL2832U IF_AGC_MAN values that realize that gain. Moving this slider selects VAGC pin mode (R0C[4]=1)."));
         // DAGC does not own the VGA input: the slider stays enabled in DAGC mode too. Only
         // Software AGC, which drives the VGA pin, locks it out while active.
         m_sVgaCode->setEnabled(!m_settings.m_swAgc);
@@ -2691,7 +2718,7 @@ void RTLSDRGui::updateRegisterReadback()
         }
         const float totalDb = lnaDb + mixDb + activeVgaDb;
         m_rbTotal->setText(tr("%1%2 dB").arg(approximate ? QStringLiteral("~") : QString())
-                                       .arg(totalDb, 0, 'f', 1));
+                                       .arg(totalDb, 0, 'f', 2));
     }
     if (r0d >= 0) {
         m_rbLnaVth->setText(QString::number((r0d >> 4) & 0x0f));

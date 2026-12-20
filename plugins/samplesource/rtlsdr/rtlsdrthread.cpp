@@ -78,11 +78,10 @@ static const SwAgcProfile kSwAgcProfiles[] = {
     // lag. Time constants shorter than that, or a 3 dB/20 ms slew, make the loop limit-cycle
     // by +/-15 dB around the target. Keep the integral time constant well above the lag,
     // cap each step below 1 dB and spread the clip backoff over several steps.
-    // The local dB-per-percent slope of the percentage-tandem ladder varies with position
-    // (the VGA curve is steeper in the middle), so the loop normalizes its step by the local
-    // slope. With a 0.05 dB deadband the integral time constants must stay long (400/550 ms)
-    // relative to the ~100-150 ms write/measure path or the loop hunts; the old 0.5 dB deadband
-    // hid this by freezing the output, which also made tenths target changes do nothing.
+    // The linear-dB ladder has a constant 0.996 dB-per-percent slope. With a 0.05 dB deadband
+    // the integral time constants must stay long (400/550 ms) relative to the ~100-150 ms
+    // write/measure path or the loop hunts; the old 0.5 dB deadband hid this by freezing the
+    // output, which also made tenths target changes do nothing.
     // FM broadcast: constant envelope.
     {60.0f,   400.0f,  550.0f,  0.05f, 0.8f, 0.7f},
     // NFM voice: constant envelope, slower release
@@ -95,7 +94,8 @@ static const SwAgcProfile kSwAgcProfiles[] = {
     // match that level with the target set to -11.7 dBFS.
     {50.0f,   400.0f,  500.0f,  0.05f, 0.8f, 0.7f},
     // ADS-B clip guard: ignores the RMS target (pulse RMS is low even for strong aircraft);
-    // stays at max gain and only backs off on clipping/near-full-scale peaks, with slow recovery.
+    // backs off 2 dB on clipping/near-full-scale peaks and otherwise holds gain, with only a
+    // slow +0.5 dB step after about 10 s clean.
     {50.0f,   200.0f,  400.0f,  0.0f,  2.0f, 2.0f}
 };
 static const int kSwAgcProfileCount = (int) (sizeof(kSwAgcProfiles) / sizeof(kSwAgcProfiles[0]));
@@ -2038,8 +2038,7 @@ bool RTLSDRThread::swAgcStart()
         wordCur = r82xxClampIfAgcRaw(m_swAgcValue.load());
     }
     const int startPos = rtlSdrAgcLadderPosForStages(lnaCur, mixCur, wordCur);
-    const int startPctMilli = startPos * 1000;
-    const RtlSdrGainStep start = rtlSdrGainStepForPercentTenths(startPos * 10);
+    const RtlSdrGainStep start = rtlSdrAgcLadderEntry(startPos);
 
     // Apply the starting percentage-tandem stage values (unless a hardware AGC owns LNA or
     // MIX), then connect the R820T VAGC pin (R0C[4]=1).
@@ -2052,7 +2051,8 @@ bool RTLSDRThread::swAgcStart()
         return false;
     }
 
-    m_swAgcPctMilli.store(startPctMilli);
+    m_swAgcGainDb.store(rtlsdrLnaGainDb(start.lna) + rtlsdrMixGainDb(start.mix)
+                        + r82xxIfAgcRawToGainDb(start.vgaWord));
     m_swAgcLnaTarget.store(start.lna);
     m_swAgcMixTarget.store(start.mix);
     m_swAgcLnaApplied.store(start.lna);
@@ -2097,17 +2097,19 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         return rtlSdrAgcLadderGainDb(p);
     };
 
-    int pctMilli = qBound(0, m_swAgcPctMilli.load(), 100000);
-    const float pct = (float) pctMilli / 1000.0f;
+    const float currentGainDb = qBound(0.0f, m_swAgcGainDb.load(), kRtlSdrAgcMaxDb);
+    const float pct = currentGainDb / kRtlSdrAgcStepDb;
     const float slopeDbPerPct = kRtlSdrAgcStepDb;
 
-    float newPct = pct;
+    float newGainDb = currentGainDb;
     if (adsbClipGuard) {
-        newPct = m_adsbClipGuard.apply(pct, slopeDbPerPct, clipPct, peakDb,
-                                       prof.clipBackoffDb,
-                                       [&](float p) { return totalDbAtPct(p); });
+        const float newPct = m_adsbClipGuard.apply(pct, slopeDbPerPct, clipPct, peakDb,
+                                                   prof.clipBackoffDb,
+                                                   [&](float p) { return totalDbAtPct(p); });
+        newGainDb = qBound(0.0f, newPct * kRtlSdrAgcStepDb, kRtlSdrAgcMaxDb);
     } else {
-        // Only back off on sustained clipping, same threshold as before.
+        // Work directly in dB so the SAGC output is a float and has no integer-percentage
+        // quantization or artificial percentage ceiling.
         const float clipThresholdPct = 0.1f;
         float deltaTotalDb = 0.0f;
         if (clipPct > clipThresholdPct) {
@@ -2120,12 +2122,13 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
                 deltaTotalDb = qBound(-prof.maxStepDb, coeff * err, prof.maxStepDb);
             }
         }
-        newPct = qBound(0.0f, pct + deltaTotalDb / slopeDbPerPct, 100.0f);
+        newGainDb = qBound(0.0f, currentGainDb + deltaTotalDb, kRtlSdrAgcMaxDb);
     }
-    const int newPctMilli = qBound(0, (int) std::lround(newPct * 1000.0f), 100000);
-    m_swAgcPctMilli.store(newPctMilli);
+    m_swAgcGainDb.store(newGainDb);
 
-    const RtlSdrGainStep step = rtlSdrGainStepForPercentMilli(newPctMilli, m_swAgcLnaApplied.load(), m_swAgcMixApplied.load());
+    // Map the floating-point dB target directly to the stages: no integer word or
+    // percentage quantization in the output state, only the final hardware write is quantized.
+    const RtlSdrGainStep step = rtlSdrGainStepForDb(newGainDb, m_swAgcLnaApplied.load(), m_swAgcMixApplied.load());
     const int lna = step.lna;
     const int mix = step.mix;
     int vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
@@ -3238,7 +3241,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     if (swAgcOn && settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
             && (settingsKeys.contains("swAgcProfile") || settingsKeys.contains("swAgc") || force)) {
         // ADS-B clip guard starts at maximum gain and only backs off when pulses clip.
-        m_swAgcPctMilli.store(100000);
+        m_swAgcGainDb.store(kRtlSdrAgcMaxDb);
         m_adsbClipGuard.reset();
     }
 

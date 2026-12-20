@@ -74,6 +74,7 @@ public:
     int getRtlAgcIfVal() const;
     int getSwAgcDriven() const;
     int getSwAgcOutput() const;
+    float getSwAgcOutputDb() const;
     void requestAgcGainProbe();
     int getAgcProbeState() const;
     int getAgcProbeLnaDbTenths() const;

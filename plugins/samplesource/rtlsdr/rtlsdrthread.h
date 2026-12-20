@@ -99,6 +99,7 @@ public:
     int swAgcDriven() const { return m_swAgcDriven.load(); }
     // Software AGC loop output command before/independent of the verified pin readback.
     int swAgcOutput() const { return m_swAgcValue.load(); }
+    float swAgcGainDb() const { return m_swAgcGainDb.load(); } // floating-point SAGC output gain in dB
     int rtlAgcRfVal() const { return m_agcRfVal.load(); }
     int aagcLock() const { return m_aagcLock.load(); }
     int dagcVal() const { return m_dagcVal.load(); }
@@ -318,7 +319,7 @@ private:
     // software AGC: measures the samples and drives the RTL2832U IF_AGC pin (IF_AGC_MAN value)
     std::atomic<bool> m_swAgcActive{false};
     std::atomic<int> m_swAgcValue{0};
-    std::atomic<int> m_swAgcPctMilli{0}; // shared percentage in thousandths of a percent
+    std::atomic<float> m_swAgcGainDb{0.0f}; // SAGC total-gain output in dB
     std::atomic<int> m_swAgcLnaTarget{0};
     std::atomic<int> m_swAgcMixTarget{0};
     std::atomic<int> m_swAgcLnaApplied{-1};
