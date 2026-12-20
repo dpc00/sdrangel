@@ -55,6 +55,7 @@ public:
 	MessageQueue *getInputMessageQueue() { return &m_inputMessageQueue; }
     bool errorExit() const { return m_errorExit.load(); }
     int ioErrorCount() const { return m_ioErrors.load(); }
+    int rawControlErrors() const { return m_rawControlErrors.load(); }
     float peakDbfs() const { return m_peakDbfs.load(); }
     float rmsDbfs() const { return m_rmsDbfs.load(); }
     float clipPercent() const { return m_clipPercent.load(); }
@@ -136,6 +137,7 @@ private:
     // A device that has left the bus accepts the calls but they all fail; the input
     // uses this to tell the difference between "running" and "pretending to run".
     std::atomic<int> m_ioErrors{0};
+    std::atomic<int> m_rawControlErrors{0}; //!< consecutive failed SAGC raw control writes
 
     // Level of the raw 8-bit samples, measured per block. A sample at 0 or 255 is railed,
     // so the ADC is overloaded: that is the one thing about gain that is a fact and not an
@@ -222,7 +224,8 @@ private:
     bool swAgcStart();
     void swAgcStop(bool vgaMode);
     bool swAgcApplyValue(int val);
-    bool swAgcApplyStages(int lna, int mix, int val);
+    bool swAgcApplyValueFast(int val);
+    bool swAgcApplyStages(int lna, int mix, int val, bool live = false);
     void swAgcStep(float rmsDb, float clipPct, float peakDb);
     RtlSdrAdsbClipGuard m_adsbClipGuard;
     // One-shot probe of the hardware LNA/MIX AGC gains: temporarily makes the stages manual,

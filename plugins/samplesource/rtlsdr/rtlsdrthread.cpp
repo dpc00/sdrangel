@@ -1061,6 +1061,98 @@ static bool rtl2832SetIfAgcWord(
     return true;
 }
 
+/*
+ * Fast live update of the IF_AGC manual word for the SAGC loop. Once the pin is known to be
+ * enabled with a safe cached word, it uses that cache instead of reading both registers on
+ * every 20 ms step and writes only the bytes that changed. Any inconsistency or bus failure
+ * falls back to the full read/verify/safe-order function above so a failed update cannot be
+ * left half-applied.
+ */
+static bool rtl2832SetIfAgcWordLive(
+        rtlsdr_dev_t *dev, int raw, uint8_t curHi, int curWord,
+        uint8_t *outHi, int *outWord)
+{
+    raw = r82xxClampIfAgcRaw(raw);
+    const int curCode = curWord & 0x3fff;
+    const uint8_t curHiBits = (uint8_t) (curHi & 0x3f);
+    if (((curHi & 0x40) == 0) || (curHiBits != (uint8_t) ((curCode >> 8) & 0x3f))
+        || (curWord < kR82xxIfAgcRawMin) || (curWord > kR82xxIfAgcRawMax)) {
+        uint8_t hi = 0, lo = 0;
+        if (!rtl2832SetIfAgcWord(dev, raw, true, &hi, &lo)) {
+            return false;
+        }
+        if (outHi) *outHi = hi;
+        if (outWord) *outWord = raw;
+        return true;
+    }
+    if (raw == curWord) {
+        if (outHi) *outHi = curHi;
+        if (outWord) *outWord = raw;
+        return true;
+    }
+
+    const int code = raw & 0x3fff;
+    const uint8_t targetHiBits = (uint8_t) ((code >> 8) & 0x3f);
+    const uint8_t targetLo = (uint8_t) (code & 0xff);
+    const uint8_t hBase = (uint8_t) (curHi & 0x80);
+    const uint8_t targetHi = (uint8_t) (hBase | 0x40 | targetHiBits);
+    const uint8_t curLo = (uint8_t) (curCode & 0xff);
+    auto wordSafe = [](uint8_t hiBits, uint8_t lo) -> bool {
+        int w = ((int) hiBits << 8) | lo;
+        if (w & 0x2000) w -= 0x4000;
+        return w >= kR82xxIfAgcRawMin && w <= kR82xxIfAgcRawMax;
+    };
+
+    struct Step { int reg; uint8_t val; };
+    Step steps[3];
+    int count = 0;
+    uint8_t curH = curHi;
+    uint8_t curL = curLo;
+    auto addLow = [&](uint8_t v) {
+        if (v != curL) {
+            steps[count++] = { 0x0D, v };
+            curL = v;
+        }
+    };
+    auto addHigh = [&](uint8_t v) {
+        if (v != curH) {
+            steps[count++] = { 0x0C, v };
+            curH = v;
+        }
+    };
+    if (curHiBits == targetHiBits) {
+        addLow(targetLo);
+    } else if (curLo == targetLo) {
+        addHigh(targetHi);
+    } else if (wordSafe(curHiBits, targetLo)) {
+        addLow(targetLo);
+        addHigh(targetHi);
+    } else if (wordSafe(targetHiBits, curLo)) {
+        addHigh(targetHi);
+        addLow(targetLo);
+    } else {
+        addHigh((uint8_t) (hBase | 0x40 | 0x0f));
+        addLow(targetLo);
+        addHigh(targetHi);
+    }
+
+    for (int i = 0; i < count; i++) {
+        if (!rtl2832WriteRegExact(dev, 1, steps[i].reg, steps[i].val)) {
+            // Re-read and apply/repair with the full safe function.
+            uint8_t hi = 0, lo = 0;
+            if (!rtl2832SetIfAgcWord(dev, raw, true, &hi, &lo)) {
+                return false;
+            }
+            if (outHi) *outHi = hi;
+            if (outWord) *outWord = raw;
+            return true;
+        }
+    }
+    if (outHi) *outHi = targetHi;
+    if (outWord) *outWord = raw;
+    return true;
+}
+
 // Put the RTL2832U IF_AGC output into a defined safe state before connecting the R820T VAGC
 // pin. An enabled out-of-range or disabled manual output is replaced with a clamped, enabled
 // manual word; otherwise the pin would see an out-of-spec voltage or an undefined level.
@@ -1990,36 +2082,71 @@ bool RTLSDRThread::swAgcApplyValue(int val)
     return true;
 }
 
-bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val)
+bool RTLSDRThread::swAgcApplyValueFast(int val)
 {
-    uint8_t block[16];
-    if (!r82xxReadBlock(m_dev, block)) {
+    const int safe = r82xxClampIfAgcRaw(val);
+    const int curHi = m_p1_0c.load();
+    const int curWord = m_pinWordActual.load();
+    uint8_t hi = 0;
+    int word = curWord;
+    if (!rtl2832SetIfAgcWordLive(m_dev, safe, (uint8_t) curHi, curWord, &hi, &word)) {
         return false;
     }
 
-    // LNA/MIX manual mode is R05[4]=1 / R07[4]=0. If a hardware AGC is switched on for a
-    // stage, leave that stage's index alone and let the hardware AGC loop own it; SAGC only
-    // sets the stages that are in manual mode.
-    R82xxRegValue writes[2];
-    int count = 0;
-    uint8_t r05 = block[0x05];
-    if ((r05 & 0x10) != 0) {
-        r05 = (uint8_t) ((r05 & ~0x0f) | (lna & 0x0f));
-        if (r05 != block[0x05]) writes[count++] = { 0x05, r05 };
+    m_p1_0c.store((int) hi);
+    m_pinWordActual.store(word);
+    for (int f = 0; f < kRtl2832AgcFieldCount; f++) {
+        const QString key = QString::fromLatin1(kRtl2832AgcFields[f].key);
+        if (key == QLatin1String("if_agc_man")) {
+            m_rtlAgcVal[f].store(1);
+        } else if (key == QLatin1String("if_agc_man_hi")) {
+            m_rtlAgcVal[f].store((int) (hi & 0x3f));
+        } else if (key == QLatin1String("if_agc_man_lo")) {
+            m_rtlAgcVal[f].store(word & 0xff);
+        }
     }
-    uint8_t r07 = block[0x07];
-    if ((r07 & 0x10) == 0) {
-        r07 = (uint8_t) ((r07 & ~0x0f) | (mix & 0x0f));
-        if (r07 != block[0x07]) writes[count++] = { 0x07, r07 };
-    }
-    if (count > 0) {
-        if (!r82xxApplyRegs(m_dev, writes, count)) {
+    return true;
+}
+
+bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, bool live)
+{
+    // The SAGC loop drives the VGA word on almost every step; reading the whole R82xx block
+    // and rewriting LNA/MIX on each step multiplied USB control transfers and made the I2C
+    // bridge fail under load. Only touch the front-end registers when their indices actually
+    // changed (or when starting/validating with live=false).
+    const bool stagesChanged = !live
+            || (lna != m_swAgcLnaApplied.load())
+            || (mix != m_swAgcMixApplied.load());
+    if (stagesChanged) {
+        uint8_t block[16];
+        if (!r82xxReadBlock(m_dev, block)) {
             return false;
         }
-        if ((block[0x05] & 0x10) != 0) m_reg05.store((int) r05);
-        if ((block[0x07] & 0x10) == 0) m_reg07.store((int) r07);
+
+        // LNA/MIX manual mode is R05[4]=1 / R07[4]=0. If a hardware AGC is switched on for a
+        // stage, leave that stage's index alone and let the hardware AGC loop own it; SAGC only
+        // sets the stages that are in manual mode.
+        R82xxRegValue writes[2];
+        int count = 0;
+        uint8_t r05 = block[0x05];
+        if ((r05 & 0x10) != 0) {
+            r05 = (uint8_t) ((r05 & ~0x0f) | (lna & 0x0f));
+            if (r05 != block[0x05]) writes[count++] = { 0x05, r05 };
+        }
+        uint8_t r07 = block[0x07];
+        if ((r07 & 0x10) == 0) {
+            r07 = (uint8_t) ((r07 & ~0x0f) | (mix & 0x0f));
+            if (r07 != block[0x07]) writes[count++] = { 0x07, r07 };
+        }
+        if (count > 0) {
+            if (!r82xxApplyRegs(m_dev, writes, count)) {
+                return false;
+            }
+            if ((block[0x05] & 0x10) != 0) m_reg05.store((int) r05);
+            if ((block[0x07] & 0x10) == 0) m_reg07.store((int) r07);
+        }
     }
-    return swAgcApplyValue(val);
+    return live ? swAgcApplyValueFast(val) : swAgcApplyValue(val);
 }
 
 bool RTLSDRThread::swAgcStart()
@@ -2071,6 +2198,7 @@ bool RTLSDRThread::swAgcStart()
     m_adsbClipGuard.reset();
     m_swAgcDriven.store(start.vgaWord);
     m_agcIfVal.store(start.vgaWord);
+    m_rawControlErrors.store(0);
     m_swAgcActive.store(true);
     readChipRegisters();
     return true;
@@ -2159,12 +2287,15 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
             const int m = m_swAgcMixTarget.load();
             const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
             if (l != m_swAgcLnaApplied.load() || m != m_swAgcMixApplied.load() || w != m_swAgcApplied.load()) {
-                if (swAgcApplyStages(l, m, w)) {
+                if (swAgcApplyStages(l, m, w, true)) {
+                    m_rawControlErrors.store(0);
                     m_swAgcLnaApplied.store(l);
                     m_swAgcMixApplied.store(m);
                     m_swAgcApplied.store(w);
                     m_agcIfVal.store(w);
                     m_swAgcDriven.store(w);
+                } else {
+                    m_rawControlErrors.fetch_add(1);
                 }
             }
         }, Qt::QueuedConnection);

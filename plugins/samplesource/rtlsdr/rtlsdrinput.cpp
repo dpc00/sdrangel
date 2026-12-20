@@ -117,9 +117,11 @@ RTLSDRInput::~RTLSDRInput()
         stop();
     }
 
-    // The queued finished() handler may not have run yet: ask the worker directly.
+    // The queued finished() handler may not have run yet: ask the worker directly. Persistent
+    // raw-control failures also poison the handle: do not call rtlsdr_close() on it.
     const bool deviceLost = m_deviceNeedsReopen
-        || (m_rtlSDRThread && m_rtlSDRThread->errorExit());
+        || (m_rtlSDRThread && (m_rtlSDRThread->errorExit()
+                              || m_rtlSDRThread->rawControlErrors() >= 10));
 
     if (deviceLost)
     {
@@ -453,11 +455,15 @@ void RTLSDRInput::checkDeviceResponsive()
     {
         QMutexLocker mutexLocker(&m_mutex);
 
-        if (!m_running || !m_rtlSDRThread || (m_rtlSDRThread->ioErrorCount() < 2)) {
+        if (!m_running || !m_rtlSDRThread) {
+            return;
+        }
+        const int rawErrors = m_rtlSDRThread->rawControlErrors();
+        if (m_rtlSDRThread->ioErrorCount() < 2 && rawErrors < 10) {
             return;
         }
 
-        errors = m_rtlSDRThread->ioErrorCount();
+        errors = qMax(m_rtlSDRThread->ioErrorCount(), rawErrors);
         m_rtlSDRThread->stopWork();
         m_rtlSDRThread = nullptr;
         ++m_workerGeneration; // ignore the finished() signal from this stop
@@ -531,7 +537,7 @@ void RTLSDRInput::stop()
 	{
         // The read ended on a USB error before the queued finished() handler ran:
         // record it here, synchronously, so teardown does not close a dead handle.
-        if (m_rtlSDRThread->errorExit()) {
+        if (m_rtlSDRThread->errorExit() || m_rtlSDRThread->rawControlErrors() >= 10) {
             m_deviceNeedsReopen = true;
             m_devLostElapsed.start();
         }
