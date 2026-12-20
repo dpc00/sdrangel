@@ -48,8 +48,7 @@ static inline int r82xxClampIfAgcRaw(int raw)
          : (raw > kR82xxIfAgcRawMax ? kR82xxIfAgcRawMax : raw);
 }
 
-// Runtime curve accessors (rtlsdrcalibration.cpp). The built-in table above is the fallback;
-// a user-run per-device calibration can replace it and is persisted in the SDRangel config dir.
+// Runtime reference curve accessors (rtlsdrgaincurve.cpp) over the built-in table above.
 float r82xxIfAgcRawToGainDb(int raw);
 int r82xxGainDbToIfAgcRaw(float gainDb);
 

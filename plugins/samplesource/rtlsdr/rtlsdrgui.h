@@ -94,8 +94,6 @@ private:
     QLabel *m_rbFir = nullptr;
     QLabel *m_rbTotal = nullptr;
     QPushButton *m_agcTestButton = nullptr;
-    QPushButton *m_calButton = nullptr;
-    QLabel *m_rbCal = nullptr;
     QCheckBox *m_cSwAgc = nullptr;
     QLabel *m_rbSwAgc = nullptr;
     QSlider *m_sSwAgcTarget = nullptr;

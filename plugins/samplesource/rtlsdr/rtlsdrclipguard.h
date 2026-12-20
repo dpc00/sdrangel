@@ -40,7 +40,7 @@ struct RtlSdrAdsbClipGuard
         recovering = false;
     }
 
-    // Returns the new shared percentage. totalDbAtPct(p) is the calibrated sum of the three
+    // Returns the new shared percentage. totalDbAtPct(p) is the reference sum of the three
     // tandem stage gains at percentage p, used to convert a dB drop into a percentage drop
     // (the VGA curve has flat plateaus, so a fixed percentage drop would not be a fixed dB drop).
     template <typename TotalDbAtPct>

@@ -20,7 +20,7 @@
 
 #include <cmath>
 #include <cstdlib>
-#include "rtlsdrcalibration.h"
+#include "rtlsdrgaincurve.h"
 #include "rtlsdrvgain.h"
 
 // R820T/R828D stage gain tables (dB, cumulative from index 0), from the tuner's measured
@@ -58,29 +58,80 @@ struct RtlSdrGainStep
     int frontEndTenths;
 };
 
+// Total gain span of the reference tables: LNA 33.5 dB + MIX 16.1 dB + VGA 50.0 dB.
+static constexpr float kRtlSdrAgcMaxDb = 99.6f;
+static constexpr float kRtlSdrAgcStepDb = kRtlSdrAgcMaxDb / 100.0f;
+
+static constexpr float kRtlSdrLnaMaxDb = 33.5f;
+static constexpr float kRtlSdrMixMaxDb = 16.1f;
+static constexpr float kRtlSdrVgaMaxDb = 50.0f;
+
+// Fit each stage to the same percentage of its own maximum gain. LNA/MIX use the nearest
+// discrete index; VGA is linearized through the inverse spline and supplies the exact
+// remainder, so total gain is linear in dB while all three stage percentages stay close.
+static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int preferLna = -1, int preferMix = -1)
+{
+    targetDb = targetDb < 0.0f ? 0.0f : (targetDb > kRtlSdrAgcMaxDb ? kRtlSdrAgcMaxDb : targetDb);
+    const float pct = targetDb * 100.0f / kRtlSdrAgcMaxDb; // 0..100% of full gain
+
+    const float lnaTarget = pct * 0.01f * kRtlSdrLnaMaxDb;
+    int bestL = 0;
+    float bestLScore = 1.0e9f;
+    for (int l = 0; l <= kRtlSdrGainMaxLnaIndex; l++) {
+        float score = std::fabs(rtlsdrLnaGainDb(l) - lnaTarget);
+        if (l == preferLna) score -= 0.15f; // small hysteresis against index dither
+        if (score < bestLScore - 1.0e-5f) {
+            bestLScore = score;
+            bestL = l;
+        }
+    }
+
+    const float mixTarget = pct * 0.01f * kRtlSdrMixMaxDb;
+    int bestM = 0;
+    float bestMScore = 1.0e9f;
+    for (int m = 0; m <= kRtlSdrGainMaxMixIndex; m++) {
+        float score = std::fabs(rtlsdrMixGainDb(m) - mixTarget);
+        if (m == preferMix) score -= 0.15f;
+        if (score < bestMScore - 1.0e-5f) {
+            bestMScore = score;
+            bestM = m;
+        }
+    }
+
+    const float frontEndDb = rtlsdrLnaGainDb(bestL) + rtlsdrMixGainDb(bestM);
+    const float vgaDb = targetDb - frontEndDb < 0.0f ? 0.0f
+                      : (targetDb - frontEndDb > kRtlSdrVgaMaxDb ? kRtlSdrVgaMaxDb : targetDb - frontEndDb);
+
+    RtlSdrGainStep step;
+    step.lna = bestL;
+    step.mix = bestM;
+    step.vgaWord = r82xxGainDbToIfAgcRaw(vgaDb);
+    const float lnaDb = rtlsdrLnaGainDb(step.lna);
+    const float mixDb = rtlsdrMixGainDb(step.mix);
+    const float actualVgaDb = r82xxIfAgcRawToGainDb(step.vgaWord);
+    step.lnaTenths = (int) std::lround(lnaDb * 10.0f);
+    step.mixTenths = (int) std::lround(mixDb * 10.0f);
+    step.vgaTenths = (int) std::lround(actualVgaDb * 10.0f);
+    step.frontEndTenths = step.lnaTenths + step.mixTenths;
+    return step;
+}
+
 static inline RtlSdrGainStep rtlSdrGainStepForPercentTenths(int percentTenths)
 {
     percentTenths = percentTenths < 0 ? 0 : (percentTenths > 1000 ? 1000 : percentTenths);
-    const float fraction = (float) percentTenths / 1000.0f;
+    return rtlSdrGainStepForDb((float) percentTenths * kRtlSdrAgcStepDb / 10.0f);
+}
 
-    RtlSdrGainStep step;
-    step.lna = (int) std::lround(fraction * (float) kRtlSdrGainMaxLnaIndex);
-    step.mix = (int) std::lround(fraction * (float) kRtlSdrGainMaxMixIndex);
-    step.lna = step.lna < 0 ? 0 : (step.lna > kRtlSdrGainMaxLnaIndex ? kRtlSdrGainMaxLnaIndex : step.lna);
-    step.mix = step.mix < 0 ? 0 : (step.mix > kRtlSdrGainMaxMixIndex ? kRtlSdrGainMaxMixIndex : step.mix);
-    step.vgaWord = (int) std::lround((double) kRtlSdrVgaRawMin
-                                     + (double) fraction * (double) (kRtlSdrVgaRawMax - kRtlSdrVgaRawMin));
-    step.vgaWord = step.vgaWord < kRtlSdrVgaRawMin ? kRtlSdrVgaRawMin
-                 : (step.vgaWord > kRtlSdrVgaRawMax ? kRtlSdrVgaRawMax : step.vgaWord);
+static inline RtlSdrGainStep rtlSdrGainStepForPercentMilli(int percentMilli, int preferLna = -1, int preferMix = -1)
+{
+    percentMilli = percentMilli < 0 ? 0 : (percentMilli > 100000 ? 100000 : percentMilli);
+    return rtlSdrGainStepForDb((float) percentMilli * kRtlSdrAgcStepDb / 1000.0f, preferLna, preferMix);
+}
 
-    const float lnaDb = rtlsdrLnaGainDb(step.lna);
-    const float mixDb = rtlsdrMixGainDb(step.mix);
-    const float vgaDb = r82xxIfAgcRawToGainDb(step.vgaWord);
-    step.lnaTenths = (int) std::lround(lnaDb * 10.0f);
-    step.mixTenths = (int) std::lround(mixDb * 10.0f);
-    step.vgaTenths = (int) std::lround(vgaDb * 10.0f);
-    step.frontEndTenths = step.lnaTenths + step.mixTenths;
-    return step;
+static inline float rtlSdrAgcLadderGainDb(float percent)
+{
+    percent = percent < 0.0f ? 0.0f : (percent > 100.0f ? 100.0f : percent);
+    return percent * kRtlSdrAgcStepDb;
 }
 
 static inline RtlSdrGainStep rtlSdrAgcLadderEntry(int pos)
@@ -121,11 +172,8 @@ static inline int rtlSdrAgcLadderPosForStages(int lna, int mix, int vgaWord)
     mix = mix < 0 ? 0 : (mix > kRtlSdrGainMaxMixIndex ? kRtlSdrGainMaxMixIndex : mix);
     vgaWord = vgaWord < kRtlSdrVgaRawMin ? kRtlSdrVgaRawMin
             : (vgaWord > kRtlSdrVgaRawMax ? kRtlSdrVgaRawMax : vgaWord);
-    const float fLna = (float) lna / (float) kRtlSdrGainMaxLnaIndex;
-    const float fMix = (float) mix / (float) kRtlSdrGainMaxMixIndex;
-    const float fVga = (float) (vgaWord - kRtlSdrVgaRawMin)
-                     / (float) (kRtlSdrVgaRawMax - kRtlSdrVgaRawMin);
-    int pos = (int) std::lround((fLna + fMix + fVga) * (100.0f / 3.0f));
+    const float totalDb = rtlsdrLnaGainDb(lna) + rtlsdrMixGainDb(mix) + r82xxIfAgcRawToGainDb(vgaWord);
+    int pos = (int) std::lround(totalDb * 100.0f / kRtlSdrAgcMaxDb);
     return pos < 0 ? 0 : (pos >= kRtlSdrAgcLadderSize ? kRtlSdrAgcLadderSize - 1 : pos);
 }
 
