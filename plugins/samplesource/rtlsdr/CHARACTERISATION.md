@@ -1081,44 +1081,79 @@ was present and are superseded by the frame rates above. A returning `-9` would 
 only after the single retry, and an unrecovered sequence stops the engine instead of
 restarting it.
 
-### 19.4 USB-error teardown crash: control-thread/libbtlsdr race (2026-12-21)
+### 19.4 USB-error teardown crash: librtlsdr freeing active async transfers (2026-12-21)
 
-Crash dump `sdrangel.exe.14280.dmp` (and the earlier `6276`/`7808`/`20936` crashes)
-faults at the same `ntdll.dll+0x1a12d` `RtlpWaitOnCriticalSection` access violation.
-Using the WinDbg package's `cdb.exe -z <dump> -cf script` (the Store app alias is
-`WinDbgX.exe`; the real `cdb.exe` is under
-`C:\Program Files\WindowsApps\Microsoft.WinDbg_*\amd64\cdb.exe`), the faulting thread is
-`RTLSDRControl` inside:
+Every crash dump (`20936`, `7808`, `6276`, `14280`, and the last `26680`) faults at the
+same `ntdll.dll+0x1a12d` `RtlpWaitOnCriticalSection` access violation. Using the WinDbg
+package's `cdb.exe -z <dump> -cf script` (the Store app alias is `WinDbgX.exe`; the real
+`cdb.exe` is under `C:\Program Files\WindowsApps\Microsoft.WinDbg_*\amd64\cdb.exe`) with
+the matching libusb 1.0.30 PDB, dump `26680` resolves the faulting `RTLSDRControl` thread
+to:
 
 `RTLSDRThread::swAgcStep` queued lambda -> `swAgcApplyStages` -> `swAgcApplyValueFast` ->
-`rtl2832SetIfAgcWordLive` -> `rtl2832WriteRegExact` -> `rtl2832WriteReg` ->
-`rtlsdr_rtl2832_write_reg` -> `libusb_control_transfer` -> libusb events -> libusb
-critical section -> `ntdll!RtlpWaitOnCriticalSection` (write to null critical-section
-debug pointer). Simultaneously the main/GUI thread is in `RTLSDRThread::~RTLSDRThread`
-waiting with a blocking queued `stopTimers` call, after the worker exited on
-`async read error: -5` / transfer STALL (`cb transfer status: 4`). The device was being
-torn down/closed while a queued SAGC transfer was still executing in the control thread;
-libusb's context had been freed/cleared, so entering its critical section crashed.
+`rtl2832SetIfAgcWordLive` -> `rtl2832WriteRegExact` -> `rtl2832ReadReg` ->
+`rtlsdr_rtl2832_read_reg` -> `libusb_control_transfer` ->
+`libusb_handle_events_timeout_completed` -> `handle_events` -> `handle_event_trigger` ->
+`windows_handle_transfer_completion+0x3e` -> `usbi_mutex_lock(&itransfer->lock)` ->
+`ntdll!RtlpWaitOnCriticalSection` (first qword of the critical section was 0: the
+`usbi_transfer` allocation had been freed and zeroed).
 
-Fix:
-- Add `RTLSDRThread::m_stopping` and `shutdownControl()`.
-- `shutdownControl()` sets stopping, clears SAGC active, stops timers via blocking queued
-  call on the control thread (which waits behind any in-flight lambda; queued lambdas see
-  `m_stopping` and return without touching `m_dev`), then quits and joins the control
-  thread. It is serialised with a mutex and is idempotent.
-- `stopWork()` now joins the control thread **before** cancelling the async read, so no
-  control transfer overlaps `rtlsdr_read_async()` freeing its transfers; `run()` also calls
-  `shutdownControl()` before emitting `finished()`.
-- `RTLSDRInput::closeDevice()`, the destructor's device-lost path, and the finished()
-  handler all call `shutdownControl()` before releasing/abandoning the handle.
-- All queued control lambdas/timers (SAGC, DE, AGC probe, ADS-B slow AGC, applySettings)
-  refuse to run when stopping.
+The fault is a use-after-free inside librtlsdr's own async teardown, not a libusb
+version bug or a Qt teardown race:
+- On Windows `_libusb_callback()` sets `dev_lost = 1` on any non-completed, non-cancelled
+  transfer status, including a single bulk STALL (`status 4`).
+- `rtlsdr_read_async()` then cancelled transfers, but its loop treated
+  `libusb_cancel_transfer()` returning `LIBUSB_ERROR_NOT_FOUND` (already cancelling) as
+  "done", and `dev->dev_lost` forced a break out of the cancel loop anyway.
+- `_rtlsdr_free_async_buffers()` immediately called `libusb_free_transfer()` on all 32
+  transfers while some were still in flight, cancelling, or queued on libusb's
+  `completed_transfers` list.
+- The next `libusb_handle_events()` call (here in SDRangel's control thread during a
+  synchronous `libusb_control_transfer` for SAGC) processed a queued completion for one of
+  those freed transfers and locked its freed `usbi_transfer.lock`.
 
-Verified on the installed pair (`rtlsdr.dll` `960212E09420...`, `inputrtlsdr.dll`
-`A92CB325DE4D...`): running at 1090 MHz ADS-B cleanly started/decoded (36 ADS-B / 54 Mode-S
-frames in 8 s, SNR 2.4 dB reading, zero errors), configuration reload while streaming left
-the app alive and decoding again (48 ADS-B / 63 Mode-S frames), and closing the window while
-streaming exited cleanly with **no new crash dump** and the dongle still `OK`.
+The SDRangel-side `shutdownControl()`/`stopWork()` work is still useful for orderly
+close, but cannot cover this path: the crash happens while `rtlsdr_read_async()` itself is
+returning after a USB error, before the operator presses Stop. Control transfers are not a
+libusb 1.0.30 regression either: `libusb-1.0.dll.1.0.29.bak` in the install directory has
+the same SHA-256 as the 1.0.30 DLL (`7CBF37E76DAE...`).
+
+Fix in the rtl-sdr-blog fork (`src/librtlsdr.c`, installed `rtlsdr.dll` SHA-256
+`7336E1F98CB3E17564BA4755E8FE6E8C14CE0AD032D2448FB7DCFCBEB7460179`):
+- `rtlsdr_dev` keeps an atomic `xfer_active` count of submitted transfers whose final
+  completion callback has not run. It is incremented before `libusb_submit_transfer()` and
+  decremented at the end of `_libusb_callback()` unless the transfer was resubmitted.
+- `_libusb_callback()` stops resubmitting once the stream is no longer `RTLSDR_RUNNING`
+  (so cancellation cannot keep transfers alive) and handles a failed resubmit by marking
+  the device lost and cancelling. Previously the submit result was ignored.
+- After its main event loop ends (error or cancel), `rtlsdr_read_async()` cancels all
+  transfers and keeps calling `libusb_handle_events_timeout_completed()` until
+  `xfer_active` reaches 0, then frees the transfers. The `dev_lost` early exit is gone.
+- Return value: the handle error or `LIBUSB_ERROR_IO` on a lost device, 0 on a clean
+  operator stop. The old code could leave `async_status = RTLSDR_CANCELING` and let the next
+  call fail with `-2`; that is why the last log ended with `async read error: -2` after the
+  STALL.
+
+The earlier SDRangel-side teardown changes remain in place:
+- `RTLSDRThread::m_stopping` and `shutdownControl()`; `stopWork()` joins the control thread
+  before cancelling the async read; `run()`, `closeDevice()` and the finished handler call
+  `shutdownControl()`; queued control lambdas/timers refuse to run when stopping.
+
+Verification of the installed pair (`rtlsdr.dll` `7336E1F9...`, `inputrtlsdr.dll`
+`A92CB325...`):
+- SDRangel at 1090 MHz / 2.4 MS/s decoded ADS-B immediately: 620 ADS-B / 876 Mode-S
+  frames in ~12 s, and repeated stop/start cycles left the process alive with no new crash
+  dump and ADS-B frames still decoding (one rapid back-to-back start did not reach running
+  within the 3 s poll, then the next cycle streamed normally; a stop with the control
+  thread idle completed in 0.11 s).
+- Standalone stress against the same dongle using the rebuilt `rtlsdr.dll`: 10 cycles of
+  32 x 512 KiB async reads cancelled while a concurrent thread performed
+  `rtlsdr_rtl2832_read_reg()` control reads every 1 ms. All cycles returned 0, teardown
+  completed 0-16 ms after cancel, 40 sample blocks were delivered and `rtlsdr_close()`
+  took 31 ms. Five further cycles deliberately skipped `rtlsdr_reset_buffer()` so the first
+  bulk transfer STALLed (`cb transfer status: 4, canceling...`) with the same concurrent
+  control thread: each `rtlsdr_read_async()` returned `-1` in ~300 ms, no crash or hang,
+  every `rtlsdr_close()` returned 0, and the dongle remained `OK` on WinUSB.
 
 ## 20. Thermal field report and temperature-probe A/B plan (2026-12-21)
 
@@ -1130,15 +1165,15 @@ therefore **unreliable and is not evidence of a thermal improvement**. The therm
 remains an unverified hypothesis pending objective probe/IR-camera A/B testing; no probe or
 ambient log has been recorded yet. The code path is consistent with less stress (duplicate
 live-stream re-init, retry storm, auto-restart and no-standby paths removed), but that is
-not a measured thermal result. A later user report after the control-thread teardown fix
+not a measured thermal result. A later user report after the teardown fixes
 said the device was not "too hot to touch" as it usually became over comparable runs; this
 is also a qualitative field report only, pending the probe/IR-camera A/B test.
 
 A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
 available, run a same-placement, same-ambient A/B comparison between the pre-fix pair
-(`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the fixed pair
-(`rtlsdr.dll` `960212E09420...` + `inputrtlsdr.dll` `7FB5D2F1D31A...`) at the same ADS-B
+(`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the final fixed pair
+(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `A92CB325DE4D...`) at the same ADS-B
 configuration, logging enclosure/ambient temperature and `-9`/async errors every 30 s, with
 a safety stop and full cool-down between runs. No build should be deliberately driven to a
 heat-up; the protocol and results table are in that file.
