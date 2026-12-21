@@ -101,43 +101,6 @@ static const SwAgcProfile kSwAgcProfiles[] = {
 };
 static const int kSwAgcProfileCount = (int) (sizeof(kSwAgcProfiles) / sizeof(kSwAgcProfiles[0]));
 
-// Control-link health shared with RTLSDRInput's periodic health check. Each logical raw
-// register operation reports its final result (after its single bounded retry); failures are
-// counted and a short run of consecutive unrecovered failures latches a fault so no timer or
-// loop keeps hammering a stalled control endpoint. This is a per-stream session counter,
-// cleared in the RTLSDRThread constructor.
-static std::atomic<int> g_controlFailures{0};
-static std::atomic<int> g_consecutiveControlFailures{0};
-static std::atomic<bool> g_controlFault{false};
-static const int kControlFaultConsecutive = 4;
-
-static inline void noteControlResult(bool ok)
-{
-    if (ok) {
-        if (!g_controlFault.load(std::memory_order_relaxed)) {
-            g_consecutiveControlFailures.store(0, std::memory_order_relaxed);
-        }
-        return;
-    }
-    g_controlFailures.fetch_add(1, std::memory_order_relaxed);
-    const int consecutive = g_consecutiveControlFailures.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (consecutive >= kControlFaultConsecutive) {
-        g_controlFault.store(true, std::memory_order_relaxed);
-    }
-}
-
-static inline bool controlFaulted()
-{
-    return g_controlFault.load(std::memory_order_relaxed);
-}
-
-int RTLSDRThread::rawControlErrors() const
-{
-    // Consecutive unrecovered control failures; a single recovered stall resets the count
-    // (g_controlFault stays latched once the threshold is reached).
-    return std::max(m_rawControlErrors.load(), g_consecutiveControlFailures.load());
-}
-
 static const SwAgcProfile& swAgcProfileFor(int idx)
 {
     if (idx < 0 || idx >= kSwAgcProfileCount) idx = 0;
@@ -162,11 +125,6 @@ RTLSDRThread::RTLSDRThread(rtlsdr_dev_t* dev, SampleSinkFifo* sampleFifo, Replay
     for (int i = 0; i < RtlSdrFir::kTapCount; i++) {
         m_firTaps[i].store(RtlSdrFir::kInvalidTap);
     }
-
-    // New worker/session: clear the per-session control-link failure counters.
-    g_controlFailures.store(0);
-    g_consecutiveControlFailures.store(0);
-    g_controlFault.store(false);
 
     // Keep all USB control-plane work off the DSP engine thread (which consumes the sample
     // FIFO) and off the librtlsdr read-loop thread (where control transfers do not land).
@@ -699,80 +657,62 @@ bool rtlsdrRawRegisterAccessAvailable()
 static bool r82xxReadBlock(rtlsdr_dev_t *dev, uint8_t *block)
 {
     R82xxRawApi &api = r82xxRawApi();
-    if (!api.readBlock || controlFaulted()) {
+    if (!api.readBlock) {
         return false;
     }
-    // One bounded retry: a USB EP0 STALL (LIBUSB_ERROR_PIPE, -9) is self-clearing on the
-    // next SETUP. Never loop on it: persistent failures are surfaced to the link health guard.
-    if (api.readBlock(dev, 0, block, 16) == 0) {
-        noteControlResult(true);
-        return true;
+    for (int attempt = 0; attempt < 5; attempt++) {
+        if (api.readBlock(dev, 0, block, 16) == 0) {
+            return true;
+        }
+        if (attempt < 4) QThread::msleep(1u << attempt);   // 1, 2, 4, 8 ms
     }
-    QThread::msleep(2);
-    if (!controlFaulted() && api.readBlock(dev, 0, block, 16) == 0) {
-        noteControlResult(true);
-        return true;
-    }
-    noteControlResult(false);
     return false;
 }
 
 static bool r82xxWriteForced(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val)
 {
     R82xxRawApi &api = r82xxRawApi();
-    if (!api.writeRegForced || controlFaulted()) {
+    if (!api.writeRegForced) {
         return false;
     }
-    if (api.writeRegForced(dev, reg, val) == 0) {
-        noteControlResult(true);
-        return true;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        if (api.writeRegForced(dev, reg, val) == 0) {
+            return true;
+        }
+        if (attempt < 3) QThread::msleep(1u << attempt);
     }
-    QThread::msleep(2);
-    if (!controlFaulted() && api.writeRegForced(dev, reg, val) == 0) {
-        noteControlResult(true);
-        return true;
-    }
-    noteControlResult(false);
     return false;
 }
 
-// Demodulator register access goes over the same USB bridge. One bounded retry per logical
-// operation, then report failure; persistent stalls must stop the stream, not be hammered.
+// Demodulator register access goes over the same USB bridge and fails occasionally at high
+// sample rates too; retry briefly so a control write is not lost.
 static bool rtl2832ReadReg(rtlsdr_dev_t *dev, int page, int reg, uint8_t *val)
 {
     R82xxRawApi &api = r82xxRawApi();
-    if (!api.rtl2832Read || controlFaulted()) {
+    if (!api.rtl2832Read) {
         return false;
     }
-    if (api.rtl2832Read(dev, (uint8_t) page, (uint16_t) reg, val) == 0) {
-        noteControlResult(true);
-        return true;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        if (api.rtl2832Read(dev, (uint8_t) page, (uint16_t) reg, val) == 0) {
+            return true;
+        }
+        if (attempt < 3) QThread::msleep(1u << attempt);
     }
-    QThread::msleep(2);
-    if (!controlFaulted() && api.rtl2832Read(dev, (uint8_t) page, (uint16_t) reg, val) == 0) {
-        noteControlResult(true);
-        return true;
-    }
-    noteControlResult(false);
     return false;
 }
 
 static bool rtl2832WriteReg(rtlsdr_dev_t *dev, int page, int reg, uint8_t val)
 {
     R82xxRawApi &api = r82xxRawApi();
-    if (!api.rtl2832Write || controlFaulted()) {
+    if (!api.rtl2832Write) {
         return false;
     }
-    if (api.rtl2832Write(dev, (uint8_t) page, (uint16_t) reg, val) == 0) {
-        noteControlResult(true);
-        return true;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        if (api.rtl2832Write(dev, (uint8_t) page, (uint16_t) reg, val) == 0) {
+            return true;
+        }
+        if (attempt < 3) QThread::msleep(1u << attempt);
     }
-    QThread::msleep(2);
-    if (!controlFaulted() && api.rtl2832Write(dev, (uint8_t) page, (uint16_t) reg, val) == 0) {
-        noteControlResult(true);
-        return true;
-    }
-    noteControlResult(false);
     return false;
 }
 
@@ -826,13 +766,12 @@ static bool r82xxApplyRegs(rtlsdr_dev_t *dev, const R82xxRegValue *writes, int c
     }
 
     bool verified = false;
-    for (int attempt = 0; attempt < 2 && !verified && !controlFaulted(); attempt++) {
+    for (int attempt = 0; attempt < 3 && !verified; attempt++) {
         bool writesOk = true;
         for (int i = 0; i < count; i++) {
             if (current[writes[i].reg] != writes[i].val) {
                 if (!r82xxWriteForced(dev, writes[i].reg, writes[i].val)) {
                     writesOk = false;
-                    break;
                 }
             }
         }
@@ -845,12 +784,9 @@ static bool r82xxApplyRegs(rtlsdr_dev_t *dev, const R82xxRegValue *writes, int c
                 }
             }
         }
-        if (!verified && attempt < 1 && !controlFaulted()) {
-            QThread::msleep(3);
+        if (!verified && attempt < 2) {
+            QThread::msleep(2u << attempt);
         }
-    }
-    if (controlFaulted()) {
-        return false;
     }
     if (verified) {
         return true;
@@ -905,7 +841,7 @@ static bool r82xxWriteField(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t
 static bool rtl2832WriteRegExact(rtlsdr_dev_t *dev, int page, int reg, uint8_t val)
 {
     bool verified = false;
-    for (int attempt = 0; attempt < 2 && !verified && !controlFaulted(); attempt++) {
+    for (int attempt = 0; attempt < 3 && !verified; attempt++) {
         if (rtl2832WriteReg(dev, page, reg, val)) {
             uint8_t got = 0;
             if (rtl2832ReadReg(dev, page, reg, &got) && got == val) {
@@ -913,8 +849,8 @@ static bool rtl2832WriteRegExact(rtlsdr_dev_t *dev, int page, int reg, uint8_t v
                 break;
             }
         }
-        if (attempt < 1 && !controlFaulted()) {
-            QThread::msleep(3);
+        if (attempt < 2) {
+            QThread::msleep(2u << attempt);
         }
     }
     return verified;
@@ -960,10 +896,10 @@ static bool rtl2832WriteField(
         return false;
     }
 
-    for (int attempt = 0; attempt < 2 && !controlFaulted(); attempt++) {
+    for (int attempt = 0; attempt < 3; attempt++) {
         uint8_t current = 0;
         if (!rtl2832ReadReg(dev, page, reg, &current)) {
-            if (attempt < 1 && !controlFaulted()) QThread::msleep(3);
+            if (attempt < 2) QThread::msleep(2u << attempt);
             continue;
         }
         const uint8_t want = (uint8_t) ((current & ~mask) | bits);
@@ -973,10 +909,7 @@ static bool rtl2832WriteField(
         if (rtl2832WriteRegExact(dev, page, reg, want)) {
             return true;
         }
-        if (attempt < 1 && !controlFaulted()) QThread::msleep(3);
-    }
-    if (controlFaulted()) {
-        return false;
+        if (attempt < 2) QThread::msleep(2u << attempt);
     }
 
     const bool rollbackOk = rtl2832WriteRegExact(dev, page, reg, before);
@@ -1671,11 +1604,6 @@ void RTLSDRThread::deStart()
 
 void RTLSDRThread::deTick()
 {
-    if (controlFaulted()) {
-        m_deTimer.stop();
-        m_deRunning.store(false);
-        return;
-    }
     if (!m_deRunning.load()) {
         m_deTimer.stop();
         return;
@@ -1940,9 +1868,6 @@ void RTLSDRThread::readChipRegisters()
 void RTLSDRThread::readRtl2832AgcRegisters()
 {
     for (int f = 0; f < kRtl2832AgcFieldCount; f++) {
-        if (controlFaulted()) {
-            return;
-        }
         const Rtl2832AgcField &sp = kRtl2832AgcFields[f];
         uint8_t b = 0;
         if (rtl2832ReadReg(m_dev, sp.page, sp.reg, &b)) {
@@ -1952,9 +1877,6 @@ void RTLSDRThread::readRtl2832AgcRegisters()
             }
             m_rtlAgcVal[f].store(raw);
         }
-    }
-    if (controlFaulted()) {
-        return;
     }
 
     // Track the actual IF_AGC_MAN value written in the chip from the field readback.
@@ -2054,15 +1976,6 @@ bool RTLSDRThread::writeFirTaps(const int *taps)
         }
     }
 
-    int written = 0;
-    for (int i = 0; i < 20; i++) {
-        if (!rtl2832WriteReg(m_dev, 1, 0x1c + i, buf[i])) {
-            wrote = false;
-            break;
-        }
-        written = i + 1;
-    }
-
     bool verified = wrote;
     if (verified) {
         for (int i = 0; i < 20; i++) {
@@ -2077,28 +1990,18 @@ bool RTLSDRThread::writeFirTaps(const int *taps)
         return true;
     }
 
-    // Only roll back the taps that were actually written, and stop at the first transfer
-    // failure: a stalled link must not be hammered with another 20+ writes.
     bool rollbackOk = true;
-    if (wrote) {
-        written = 20;
+    for (int i = 0; i < 20; i++) {
+        if (!rtl2832WriteReg(m_dev, 1, 0x1c + i, old[i])) {
+            rollbackOk = false;
+        }
     }
-    for (int i = 0; i < written; i++) {
-        if (controlFaulted() || !rtl2832WriteReg(m_dev, 1, 0x1c + i, old[i])) {
+    for (int i = 0; i < 20; i++) {
+        uint8_t got = 0;
+        if (!rtl2832ReadReg(m_dev, 1, 0x1c + i, &got) || got != old[i]) {
             rollbackOk = false;
             break;
         }
-    }
-    if (rollbackOk && !controlFaulted()) {
-        for (int i = 0; i < written; i++) {
-            uint8_t got = 0;
-            if (!rtl2832ReadReg(m_dev, 1, 0x1c + i, &got) || got != old[i]) {
-                rollbackOk = false;
-                break;
-            }
-        }
-    } else {
-        rollbackOk = false;
     }
     qWarning("RTLSDRThread::writeFirTaps: FIR write/readback failed; rollback %s",
              rollbackOk ? "verified" : "FAILED");
@@ -2253,7 +2156,7 @@ bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, bool live)
 
 bool RTLSDRThread::swAgcStart()
 {
-    if (!r82xxRawApi().available() || controlFaulted()) {
+    if (!r82xxRawApi().available()) {
         return false;
     }
     if (m_swAgcActive.load()) {
@@ -2387,10 +2290,10 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     const bool stageChanged = (lna != m_swAgcLnaApplied.load())
                            || (mix != m_swAgcMixApplied.load())
                            || (vgaWord != m_swAgcApplied.load());
-    if (m_swAgcActive.load() && !controlFaulted() && stageChanged && !m_swAgcApplyPending.exchange(true)) {
+    if (m_swAgcActive.load() && stageChanged && !m_swAgcApplyPending.exchange(true)) {
         QMetaObject::invokeMethod(m_controlContext, [this]() {
             m_swAgcApplyPending.store(false);
-            if (!m_swAgcActive.load() || controlFaulted()) {
+            if (!m_swAgcActive.load()) {
                 return;
             }
             const int l = m_swAgcLnaTarget.load();
@@ -2616,11 +2519,6 @@ int RTLSDRThread::agcProbeLevel(float targetDb, int *wordOut, float *rmsOut)
 
 void RTLSDRThread::agcProbeTick()
 {
-    if (controlFaulted()) {
-        m_agcProbeTimer.stop();
-        m_agcProbeState.store(3);
-        return;
-    }
     if (m_agcProbeUseVga && !m_swAgcActive.load()) {
         agcProbeFinish(false);
         return;
@@ -2802,10 +2700,6 @@ bool RTLSDRThread::applyFrontEndSliderPos(int pos, bool dryRun, int *lnaOut, int
 
 void RTLSDRThread::centerTick()
 {
-    if (controlFaulted()) {
-        m_centerTimer.stop();
-        return;
-    }
     if (m_settings.m_agcMode != RTLSDRSettings::AGC_MODE_SOFTWARE_CENTER || !m_swAgcActive.load()) {
         m_centerTimer.stop();
         return;
@@ -2894,10 +2788,6 @@ void RTLSDRThread::adsbAgcStop()
 
 void RTLSDRThread::adsbAgcTick()
 {
-    if (controlFaulted()) {
-        adsbAgcStop();
-        return;
-    }
     if (!m_adsbAgcRunning || m_settings.m_agcMode != RTLSDRSettings::AGC_MODE_ADSB_SLOW) {
         adsbAgcStop();
         return;
@@ -2942,12 +2832,6 @@ void RTLSDRThread::adsbAgcTick()
 bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringList& settingsKeys, bool force)
 {
     qDebug() << "RTLSDRThread::applySettings: force: " << force << settings.getDebugString(settingsKeys, force);
-
-    if (controlFaulted())
-    {
-        qWarning("RTLSDRThread::applySettings: control link faulted; ignoring device settings");
-        return false;
-    }
 
     const RTLSDRSettings previousSettings = m_settings;
     const qint64 previousDeviceCenterFrequency = DeviceSampleSource::calculateDeviceCenterFrequency(
@@ -3085,22 +2969,16 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         retuned = centerFrequencyOk;
     }
 
-    if (settingsKeys.contains("noModMode") || force)
+    if ((settingsKeys.contains("noModMode") && (settings.m_noModMode != m_settings.m_noModMode)) || force)
     {
         qDebug() << "RTLSDRThread::applySettings: set noModMode to " << settings.m_noModMode;
 
         // Direct Modes: 0: off, 1: I, 2: Q, 3: NoMod.
-        // Only touch the tuner if the driver is not already in the requested mode. A force
-        // apply used to call rtlsdr_set_direct_sampling(0) unconditionally even when direct
-        // sampling was already off; the library's disable path then re-ran the whole R820T
-        // init and filter calibration (dozens of I2C writes) on top of the live sample stream.
         const int directMode = settings.m_noModMode ? 3 : 0;
-        if (rtlsdr_get_direct_sampling(m_dev) != directMode) {
-            const int rc = rtlsdr_set_direct_sampling(m_dev, directMode);
-            if (rc < 0) {
-                qCritical("RTLSDRThread::applySettings: could not set direct sampling mode %d (error %d)", directMode, rc);
-                m_ioErrors++;
-            }
+        const int rc = rtlsdr_set_direct_sampling(m_dev, directMode);
+        if (rc < 0) {
+            qCritical("RTLSDRThread::applySettings: could not set direct sampling mode %d (error %d)", directMode, rc);
+            m_ioErrors++;
         }
     }
 
@@ -3418,10 +3296,6 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         }
     }
 
-    if (controlFaulted()) {
-        qWarning("RTLSDRThread::applySettings: control link faulted during settings apply");
-        return false;
-    }
     if (rawOk && (settingsKeys.contains("firProfile") || settingsKeys.contains("firTaps") || force)) {
         int custom[RtlSdrFir::kTapCount];
         const int *taps = RtlSdrFir::kDefaultTaps;
@@ -3473,7 +3347,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         deStop(true);
     }
 
-    if (rawOk && !controlFaulted() && (chipTouched || force
+    if (rawOk && (chipTouched || force
         || settingsKeys.contains("rfBandwidth")
         || settingsKeys.contains("centerFrequency")
         || settingsKeys.contains("devSampleRate"))) {
@@ -3482,7 +3356,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     // The 30-field RTL2832U AGC readback is only needed when a field changed (the field
     // writers update their cache entry directly) or when a driver call changed the demodulator
     // state. Re-reading every field on each slider tick added ~30 USB transfers per update.
-    if (rawOk && !controlFaulted() && (force || ifAgcDriveChanged || settingsKeys.contains("agc")
+    if (rawOk && (force || ifAgcDriveChanged || settingsKeys.contains("agc")
                   || settingsKeys.contains("noModMode") || settingsKeys.contains("devSampleRate"))) {
         readRtl2832AgcRegisters();
     }
