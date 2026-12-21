@@ -5007,6 +5007,14 @@ void ADSBDemodTracker::sendAircraftReport()
         aircraftReport.m_elevation = aircraft->m_elevation;
         aircraftReport.m_adsbFrameCount = aircraft->m_adsbFrameCount;
         aircraftReport.m_modesFrameCount = aircraft->m_modesFrameCount;
+        aircraftReport.m_nonTransponderFrameCount = aircraft->m_nonTransponderFrameCount;
+        aircraftReport.m_tisBFrameCount = aircraft->m_tisBFrameCount;
+        aircraftReport.m_adsrFrameCount = aircraft->m_adsrFrameCount;
+        if (aircraft->m_rxTime.isValid()) {
+            aircraftReport.m_lastSeen = aircraft->m_rxTime.toUTC().toString(Qt::ISODateWithMs);
+        } else if (aircraft->m_updateTime.isValid()) {
+            aircraftReport.m_lastSeen = aircraft->m_updateTime.toUTC().toString(Qt::ISODateWithMs);
+        }
         aircraftReport.m_minCorrelation = aircraft->m_minCorrelation;
         aircraftReport.m_maxCorrelation = aircraft->m_maxCorrelation;
         aircraftReport.m_correlation = aircraft->m_correlation;

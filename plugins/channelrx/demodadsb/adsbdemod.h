@@ -118,6 +118,10 @@ public:
             float m_elevation;
             int m_adsbFrameCount;
             int m_modesFrameCount;
+            int m_nonTransponderFrameCount;
+            int m_tisBFrameCount;
+            int m_adsrFrameCount;
+            QString m_lastSeen;
             float m_minCorrelation;
             float m_maxCorrelation;
             float m_correlation;
@@ -139,6 +143,7 @@ public:
                 m_roll(0.0f), m_rollValid(false), m_turnRate(0.0f), m_turnRateValid(false),
                 m_range(0.0f), m_azimuth(0.0f), m_elevation(0.0f),
                 m_adsbFrameCount(0), m_modesFrameCount(0),
+                m_nonTransponderFrameCount(0), m_tisBFrameCount(0), m_adsrFrameCount(0),
                 m_minCorrelation(0.0f), m_maxCorrelation(0.0f), m_correlation(0.0f),
                 m_rssi(0.0f), m_rssiValid(false)
             {}

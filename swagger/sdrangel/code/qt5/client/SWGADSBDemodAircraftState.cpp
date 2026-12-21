@@ -80,6 +80,14 @@ SWGADSBDemodAircraftState::SWGADSBDemodAircraftState() {
     m_correlation_isSet = false;
     rssi = 0.0f;
     m_rssi_isSet = false;
+    last_seen = nullptr;
+    m_last_seen_isSet = false;
+    non_transponder_frames = 0;
+    m_non_transponder_frames_isSet = false;
+    tisb_frames = 0;
+    m_tisb_frames_isSet = false;
+    adsr_frames = 0;
+    m_adsr_frames_isSet = false;
 }
 
 SWGADSBDemodAircraftState::~SWGADSBDemodAircraftState() {
@@ -145,12 +153,21 @@ void SWGADSBDemodAircraftState::init() {
     m_correlation_isSet = false;
     rssi = 0.0f;
     m_rssi_isSet = false;
+    last_seen = new QString("");
+    m_last_seen_isSet = false;
+    non_transponder_frames = 0;
+    m_non_transponder_frames_isSet = false;
+    tisb_frames = 0;
+    m_tisb_frames_isSet = false;
+    adsr_frames = 0;
+    m_adsr_frames_isSet = false;
 }
 
 void SWGADSBDemodAircraftState::cleanup() {
     if(icao != nullptr) { delete icao; }
     if(callsign != nullptr) { delete callsign; }
     if(flight != nullptr) { delete flight; }
+    if(last_seen != nullptr) { delete last_seen; }
 
 
 
@@ -218,6 +235,10 @@ void SWGADSBDemodAircraftState::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&max_correlation, pJson["maxCorrelation"], "float", "");
     ::SWGSDRangel::setValue(&correlation, pJson["correlation"], "float", "");
     ::SWGSDRangel::setValue(&rssi, pJson["rssi"], "float", "");
+    ::SWGSDRangel::setValue(&last_seen, pJson["lastSeen"], "QString", "QString");
+    ::SWGSDRangel::setValue(&non_transponder_frames, pJson["nonTransponderFrames"], "qint32", "");
+    ::SWGSDRangel::setValue(&tisb_frames, pJson["tisBFrames"], "qint32", "");
+    ::SWGSDRangel::setValue(&adsr_frames, pJson["adsRFrames"], "qint32", "");
 }
 
 QString SWGADSBDemodAircraftState::asJson () {
@@ -313,6 +334,18 @@ QJsonObject* SWGADSBDemodAircraftState::asJsonObject() {
     }
     if(m_rssi_isSet){
         obj->insert("rssi", QJsonValue(rssi));
+    }
+    if(last_seen != nullptr && *last_seen != QString("")){
+        toJsonValue(QString("lastSeen"), last_seen, obj, QString("QString"));
+    }
+    if(m_non_transponder_frames_isSet){
+        obj->insert("nonTransponderFrames", QJsonValue(non_transponder_frames));
+    }
+    if(m_tisb_frames_isSet){
+        obj->insert("tisBFrames", QJsonValue(tisb_frames));
+    }
+    if(m_adsr_frames_isSet){
+        obj->insert("adsRFrames", QJsonValue(adsr_frames));
     }
     return obj;
 }
@@ -564,6 +597,42 @@ SWGADSBDemodAircraftState::setRssi(float rssi) {
     this->rssi = rssi;
     this->m_rssi_isSet = true;
 }
+QString*
+SWGADSBDemodAircraftState::getLastSeen() {
+    return last_seen;
+}
+void
+SWGADSBDemodAircraftState::setLastSeen(QString* last_seen) {
+    this->last_seen = last_seen;
+    this->m_last_seen_isSet = true;
+}
+qint32
+SWGADSBDemodAircraftState::getNonTransponderFrames() {
+    return non_transponder_frames;
+}
+void
+SWGADSBDemodAircraftState::setNonTransponderFrames(qint32 non_transponder_frames) {
+    this->non_transponder_frames = non_transponder_frames;
+    this->m_non_transponder_frames_isSet = true;
+}
+qint32
+SWGADSBDemodAircraftState::getTisBFrames() {
+    return tisb_frames;
+}
+void
+SWGADSBDemodAircraftState::setTisBFrames(qint32 tisb_frames) {
+    this->tisb_frames = tisb_frames;
+    this->m_tisb_frames_isSet = true;
+}
+qint32
+SWGADSBDemodAircraftState::getAdsRFrames() {
+    return adsr_frames;
+}
+void
+SWGADSBDemodAircraftState::setAdsRFrames(qint32 adsr_frames) {
+    this->adsr_frames = adsr_frames;
+    this->m_adsr_frames_isSet = true;
+}
 
 bool SWGADSBDemodAircraftState::isSet(){
     bool isObjectUpdated = false;
@@ -650,6 +719,18 @@ bool SWGADSBDemodAircraftState::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_rssi_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(last_seen && *last_seen != QString("")){
+            isObjectUpdated = true; break;
+        }
+        if(m_non_transponder_frames_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_tisb_frames_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_adsr_frames_isSet){
             isObjectUpdated = true; break;
         }
     }while(false);
