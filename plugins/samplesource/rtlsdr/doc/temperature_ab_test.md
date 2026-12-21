@@ -1,0 +1,71 @@
+# RTL-SDR thermal observation and temperature-probe A/B test plan
+
+Date: 2026-12-21
+Hardware: Nooelec NESDR SMArt v5 (R820T, serial 09574439)
+Software: installed SDRangel in `C:\Program Files\SDRangel\bin`
+- Fixed build: `rtlsdr.dll` SHA-256 `960212E094200AE223B2DCA69D9C20BAEA0F288AF5C082B5E6D35F2C9F5C6FFF`,
+  `plugins\inputrtlsdr.dll` SHA-256 `7FB5D2F1D31A7675954C7BE1D6D353CEDE5CB5BF92088CE8257F9B56F22EBCFD`.
+- Pre-fix comparison build: `rtlsdr.dll` SHA-256 `234933402CEAFF15040301D5CAF829DC30C1C1701DBF26676952A071AF9965C9`,
+  `plugins\inputrtlsdr.dll` SHA-256 `B78996917444117B906275CBA98B725523D8A975104D50C3A6C5BC048385A248`.
+
+## Field observation (qualitative, no probe fitted yet)
+
+After the final fix was installed at 10:10 local time, SDRangel ran continuously for several
+hours on ADS-B (1090 MHz, 2.4 MS/s, SAGC ADS-B clip-guard profile, same enclosure and USB
+port). The dongle was still only warm, not at the high peak temperature it used to reach
+over a comparable continuous period before the control-transfer/direct-sampling fixes. This
+is a subjective touch/heat observation without a temperature probe or logged ambient, so it
+is recorded as a strong field indication, not a quantitative result.
+
+Previous behaviour for comparison: before the fixes, the log showed bursts of
+`rtlsdr_demod_write_reg failed with -9` (187 in one run), async bulk status 4/5, a
+device drop, automatic reopen/restart loops, and an abandoned handle that skipped tuner
+standby. The device became hot and was unplugged. The fixed build keeps the required R820T
+re-init once before streaming, removes the duplicate live-stream force apply, bounds retries,
+stops on persistent control faults, does not auto-restart, and attempts tuner/demod standby
+before abandoning a lost handle; the final 24 s ADS-B test logged zero errors and decoded
+323 ADS-B / 521 Mode-S frames.
+
+## A/B test to run when the temperature probe arrives
+
+Goal: measure whether the fixed build reduces steady-state enclosure temperature versus the
+pre-fix build under identical RF, gain, ambient and USB conditions.
+
+### Setup
+1. Attach the probe to the same physical spot on the enclosure for every run (top centre
+   above the R820T/RTL2832U area, with tape/thermal pad), and log ambient air temperature
+   next to the dongle.
+2. Use the same USB port/cable, antenna, orientation and airflow; keep the laptop/CPU load
+   and GUI workspace identical between runs.
+3. Record the installed DLL hashes before each run to guarantee which build is under test.
+4. Start each run from the same cooled state (record starting enclosure and ambient
+   temperature; both near room temperature).
+5. Configuration: RTL-SDR at 1090 MHz ADS-B, 2.4 MS/s, LNA 15 / MIX 14, SAGC enabled,
+   profile ADS-B clip guard, VGA pin mode, same preset.
+
+### Protocol
+- Run A (pre-fix) and B (fixed), ideally alternating A/B or B/A on two days to remove
+  ambient drift, minimum 30 minutes each; include the first 5 minutes as a transient.
+- Log enclosure temperature, ambient temperature, `rtlsdr` log error counts, USB device
+  presence and decoded ADS-B/Mode-S frame rates every 30 s.
+- Compare: peak enclosure temperature, temperature at 5/15/30 min, temperature rise above
+  ambient, rate of rise, and number of `-9`/async/fault lines.
+- Do not deliberately run either build to a "heat-up": stop immediately if the enclosure
+  becomes uncomfortably hot, if USB drops/reports errors, or if the probe approaches the
+  safe handling limit for the sensor/dongle. Let the dongle cool fully and check USB
+  enumeration before the next run.
+
+### Results table (fill in when probe is available)
+
+| Date | Build (hashes) | Duration | Ambient | Start temp | 5 min | 15 min | 30 min | Max temp | Log errors | Frames/s | Notes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | qualitative: warm, not previous high peak |
+| | | | | | | | | | | | |
+
+## Notes to keep
+- Do not conclude the thermal mechanism from touch alone; the probe A/B above is the
+  quantitative confirmation.
+- Keep the 1090 MHz ADS-B clip-guard operating point and the same firmware/DLL pair on both
+  sides of the test so the comparison isolates the software build.
+- If the fixed build still warms significantly, record probe placement, ambient, USB errors
+  and whether the tuner/demod stays in standby after Stop/close.

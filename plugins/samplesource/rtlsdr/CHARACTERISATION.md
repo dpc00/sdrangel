@@ -1080,3 +1080,21 @@ Earlier 5-minute soak counts (163 frames/5 min) were themselves taken while this
 was present and are superseded by the frame rates above. A returning `-9` would now appear
 only after the single retry, and an unrecovered sequence stops the engine instead of
 restarting it.
+
+## 20. Thermal field report and temperature-probe A/B plan (2026-12-21)
+
+After the final fixed build was installed, SDRangel ran continuously for several hours on
+1090 MHz ADS-B (2.4 MS/s, SAGC clip-guard profile) and the NESDR SMArt v5 stayed warm, **not
+at the high peak temperature previously reached over a comparable continuous run**. This is
+a qualitative touch observation (no probe or ambient log yet), consistent with the removal
+of the control-transfer storm / duplicate live-stream re-init / restart-and-no-standby
+paths; it is not yet a measured thermal result.
+
+A dedicated report and test plan is kept in
+[`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
+available, run a same-placement, same-ambient A/B comparison between the pre-fix pair
+(`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the fixed pair
+(`rtlsdr.dll` `960212E09420...` + `inputrtlsdr.dll` `7FB5D2F1D31A...`) at the same ADS-B
+configuration, logging enclosure/ambient temperature and `-9`/async errors every 30 s, with
+a safety stop and full cool-down between runs. No build should be deliberately driven to a
+heat-up; the protocol and results table are in that file.
