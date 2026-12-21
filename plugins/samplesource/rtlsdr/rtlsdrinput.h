@@ -240,6 +240,7 @@ private:
 	quint64 m_workerGeneration; //!< bumped whenever a worker is created or stopped, so a late finished() from a deleted worker is ignored
 	bool m_deviceNeedsReopen;   //!< set when the worker exits on a USB error; the device handle must not be reused
 	QTimer m_restartTimer;      //!< restarts streaming after the worker ends on a USB error
+	QTimer m_healthTimer;       //!< periodic control-link health check while streaming
 	int m_restartAttempts;      //!< consecutive auto-restart attempts, cleared once streaming has been stable for a while
 	bool m_autoRestart;         //!< the worker died on its own and streaming should resume automatically
 	QElapsedTimer m_workerElapsed; //!< how long the current worker has been streaming

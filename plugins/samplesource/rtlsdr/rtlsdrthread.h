@@ -55,7 +55,7 @@ public:
 	MessageQueue *getInputMessageQueue() { return &m_inputMessageQueue; }
     bool errorExit() const { return m_errorExit.load(); }
     int ioErrorCount() const { return m_ioErrors.load(); }
-    int rawControlErrors() const { return m_rawControlErrors.load(); }
+    int rawControlErrors() const;
     float peakDbfs() const { return m_peakDbfs.load(); }
     float rmsDbfs() const { return m_rmsDbfs.load(); }
     float clipPercent() const { return m_clipPercent.load(); }

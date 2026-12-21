@@ -1029,3 +1029,54 @@ it supports keeping manual LNA-first as the default while keeping AGCs available
   instead of returning to 8 kHz, a failed/repeated tune could leave the PLL autotune loop
   running at its high-rate setting and increase current draw/heat. The fixed DLL restores
   8 kHz on both lock success and failure; the deployed working build is locked and decoding.
+
+## 19. Control-transfer `-9` handling and the direct-sampling regression (2026-12-21)
+
+### 19.1 What `-9` is and published recovery
+
+`rtlsdr_demod_write_reg failed with -9` is libusb `LIBUSB_ERROR_PIPE`: endpoint zero
+returned a STALL to a vendor control transfer. EP0 STALL is self-clearing on the next
+SETUP packet; the correct recovery is one bounded retry, not an unbounded retry loop and
+not `libusb_clear_halt()` on EP0. The 2019 osmocom-sdr thread on retrying I2C failures finds
+the page-0x0a commit read before the retry makes the identical write succeed; GopherTrunk
+issue #248/postmortem ("Broken Pipe", Aug 2026) documents the same EPIPE on NESDR SMArt v5
+dongles with EP0 not halted and a timing/settle component. rtl-sdr.com's FAQ also lists the
+`-9` message as a USB/link symptom.
+
+### 19.2 Regression found during live testing and the real fix
+
+An earlier version of this work skipped `rtlsdr_set_direct_sampling(0)` on a force apply
+when direct sampling already read 0, on the theory that disabling an already-disabled mode
+was redundant. That broke reception on 1090 MHz ADS-B: with the same R82xx registers
+(`R05=0x9F`, `R07=0x6E`, `R0C=0x78`, word `-879`), RMS fell from `-43 dBFS` and strong
+pulses/decodes to `-42.9 dBFS` with peak only `-28 dBFS`, device SNR `0.4–3 dB`, and zero
+frames for minutes. The library's direct-sampling *disable* path is not a no-op: it calls
+`dev->tuner->init()` (R820T register init and IF filter calibration), reloads the demod IF
+frequency and spectrum inversion, and retunes. Restoring that call as a single-variable
+test immediately restored reception: 398 ADS-B / 377 Mode-S frames in 28 s with SNR
+17–30 dB. The corrected code keeps the call (once per force apply, before streaming), and
+removes the *duplicate live-stream force apply* instead; that duplicate was the real source
+of the control-transfer burst at stream start.
+
+### 19.3 Final verified build (cleaned plugin + EP0-retry rtlsdr.dll)
+
+The remaining fixes were kept and cleaned up:
+- duplicated FIR write loop removed;
+- health timer armed/stopped in the `RTLSDRInput` object's own thread via queued invocation;
+- per-session consecutive control-failure counter/fault latch, bounded one-retry wrappers,
+  periodic 1 s health check, no automatic restart after USB errors;
+- best-effort tuner/demod standby before abandoning a lost handle (`rtlsdr_deinit_baseband`
+  exported by the fork);
+- librtlsdr vendor control transfers retry `LIBUSB_ERROR_PIPE` once with a 2 ms settle
+  (demod writes do the page-0x0a commit read before the retry) and log only the final
+  failure.
+
+Live verification of the final installed pair at 1090 MHz, 2.4 MS/s, ADS-B:
+- 24 s captured: 323 ADS-B frames, 521 Mode-S frames, SNR 15–26 dB, PLL locked;
+- **zero** `failed with -` / async / PLL-lock / startTimer / control-link errors;
+- dongle enumerated OK throughout.
+
+Earlier 5-minute soak counts (163 frames/5 min) were themselves taken while this regression
+was present and are superseded by the frame rates above. A returning `-9` would now appear
+only after the single retry, and an unrecovered sequence stops the engine instead of
+restarting it.
