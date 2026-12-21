@@ -216,6 +216,14 @@ RtlSdrSettings:
     lnaVthHigh:
       type: integer
       description: "LNA agc detector threshold high, R82xx register 0x0D bits 7:4 (0..15)."
+    agcClock:
+      type: integer
+      minimum: 0
+      maximum: 2
+      description: >-
+        R820T internal LNA/MIX hardware AGC update clock, register 0x1A bits 5:4:
+        0 = 1 kHz, 1 = 250 Hz, 2 = 60 Hz (librtlsdr default). Affects only the tuner's
+        built-in LNA and mixer AGC loops, not SAGC or DAGC.
     useReverseAPI:
       description: Synchronize with reverse API (1 for yes, 0 for no)
       type: integer

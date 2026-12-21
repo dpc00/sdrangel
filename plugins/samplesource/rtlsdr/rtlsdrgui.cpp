@@ -2132,6 +2132,33 @@ void RTLSDRGui::setupRegisterPanel()
         sendSettings(200);
     });
 
+    // R820T internal LNA/MIX hardware AGC update clock, R1A[5:4]. librtlsdr leaves the
+    // digital-TV initialisation value (60 Hz); a faster loop may shorten the switch-on
+    // catch-up transient after LNA/MIX AGC has been off. SAGC has its own 20 ms loop and
+    // is not affected by this setting.
+    bucket = nullptr;
+    name(tr("AGC clock"));
+    m_comboAgcClock = new QComboBox(box);
+    m_comboAgcClock->addItem(tr("1 kHz"));
+    m_comboAgcClock->addItem(tr("250 Hz"));
+    m_comboAgcClock->addItem(tr("60 Hz (default)"));
+    m_comboAgcClock->setCurrentIndex(qBound(0, m_settings.m_agcClock, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1));
+    m_comboAgcClock->setFixedHeight(21);
+    m_comboAgcClock->setToolTip(tr("R820T internal LNA/MIX hardware AGC update clock (R1A[5:4], write-only): 1 kHz, 250 Hz or 60 Hz. Librtlsdr initialises this to 60 Hz for SDR/digital-TV mode; a faster clock may shorten the hardware AGC catch-up after it has been disabled. Affects only the built-in LNA AGC and MIX AGC loops, not SAGC or DAGC."));
+    grid->addWidget(m_comboAgcClock, row, 1, 1, 2);
+    m_rbAgcClock = new QLabel(QStringLiteral("--"), box);
+    m_rbAgcClock->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
+    m_rbAgcClock->setFixedWidth(104);
+    m_rbAgcClock->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_rbAgcClock->setToolTip(tr("Selected internal AGC clock (R1A[5:4]). R1A is write-only on the R820T read path, so this follows the setting."));
+    grid->addWidget(m_rbAgcClock, row, 4);
+    row++;
+    connect(m_comboAgcClock, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        m_settings.m_agcClock = qBound(0, idx, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1);
+        m_settingsKeys.append("agcClock");
+        sendSettings();
+    });
+
     // Reference sum of the live stage gains from the nominal tables. It is labelled nominal
     // because the LNA/MIX tables are not calibrated per device/frequency; actual gain can
     // differ by several dB, especially across LNA steps.
@@ -2746,6 +2773,17 @@ void RTLSDRGui::updateRegisterReadback()
     if (r0e >= 0) {
         m_rbMixVth->setText(QString::number((r0e >> 4) & 0x0f));
         m_rbMixVthLow->setText(QString::number(r0e & 0x0f));
+    }
+    if (m_comboAgcClock) {
+        const int agcClock = qBound(0, m_settings.m_agcClock, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1);
+        const QSignalBlocker b(m_comboAgcClock);
+        m_comboAgcClock->setCurrentIndex(agcClock);
+        m_comboAgcClock->setEnabled(m_rawAccess);
+        if (m_rbAgcClock) {
+            if (agcClock == RTLSDRSettings::AGC_CLOCK_1KHZ) m_rbAgcClock->setText(tr("1 kHz"));
+            else if (agcClock == RTLSDRSettings::AGC_CLOCK_250HZ) m_rbAgcClock->setText(tr("250 Hz"));
+            else m_rbAgcClock->setText(tr("60 Hz"));
+        }
     }
     if (m_rbIfBw) {
         const int bw = m_sampleSource->getIfBandwidthHz();

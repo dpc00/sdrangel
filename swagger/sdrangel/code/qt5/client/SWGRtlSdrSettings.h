@@ -129,6 +129,9 @@ public:
     qint32 getLnaVthHigh();
     void setLnaVthHigh(qint32 lnaVthHigh);
 
+    qint32 getAgcClock();
+    void setAgcClock(qint32 agcClock);
+
     qint32 getRfFiltPwr();
     void setRfFiltPwr(qint32 rfFiltPwr);
     qint32 getRfFiltBypass();
@@ -264,6 +267,9 @@ private:
 
     qint32 lnaVthHigh;
     bool m_lnaVthHigh_isSet;
+
+    qint32 agcClock;
+    bool m_agcClock_isSet;
 
     qint32 rfFiltPwr;
     bool m_rfFiltPwr_isSet;

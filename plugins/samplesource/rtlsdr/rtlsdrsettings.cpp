@@ -161,6 +161,11 @@ QList<QString> RTLSDRSettings::normalise()
 		changed.append("showControls");
 	}
 
+	if (m_agcClock < AGC_CLOCK_1KHZ || m_agcClock >= AGC_CLOCK_COUNT)
+	{
+		m_agcClock = AGC_CLOCK_60HZ;
+		changed.append("agcClock");
+	}
 	if (m_firProfile < 0 || m_firProfile > 2)
 	{
 		m_firProfile = qBound(0, m_firProfile, 2);
@@ -226,6 +231,7 @@ void RTLSDRSettings::resetToDefaults()
 	m_lnaVthLow = 3;
 	m_mixVthHigh = 7;       // R0E as the driver leaves it: 0x75
 	m_mixVthLow = 5;
+	m_agcClock = AGC_CLOCK_60HZ; // R1A[5:4] as the driver leaves it: 0x20 (60 Hz)
 	m_rfFiltPwr = true;   // R25 as the driver leaves it: bit 7 set, signal path on
 	m_rfFiltBypass = false;  // set from the driver band table on tune: bypass >= 310 MHz, filter in circuit below
 	m_swAgc = false;
@@ -289,6 +295,7 @@ QByteArray RTLSDRSettings::serialize() const
     s.writeS32(48, m_showControls);
     s.writeS32(49, m_firProfile);
     s.writeString(54, m_firTaps);
+    s.writeS32(55, m_agcClock);
     s.writeBool(11, m_noModMode);
     s.writeBool(12, m_transverterMode);
     s.writeS64(13, m_transverterDeltaFrequency);
@@ -375,6 +382,10 @@ bool RTLSDRSettings::deserialize(const QByteArray& data)
         if (m_firProfile < 0) m_firProfile = 0;
         if (m_firProfile > 2) m_firProfile = 2;
         d.readString(54, &m_firTaps, "");
+        d.readS32(55, &m_agcClock, AGC_CLOCK_60HZ);
+        if (m_agcClock < AGC_CLOCK_1KHZ || m_agcClock >= AGC_CLOCK_COUNT) {
+            m_agcClock = AGC_CLOCK_60HZ;
+        }
         d.readBool(11, &m_noModMode, false);
         d.readBool(12, &m_transverterMode, false);
         d.readS64(13, &m_transverterDeltaFrequency, 0);
@@ -520,6 +531,12 @@ void RTLSDRSettings::applySettings(const QStringList& settingsKeys, const RTLSDR
     }
     if (settingsKeys.contains("firTaps")) {
         m_firTaps = settings.m_firTaps;
+    }
+    if (settingsKeys.contains("agcClock")) {
+        m_agcClock = settings.m_agcClock;
+        if (m_agcClock < AGC_CLOCK_1KHZ || m_agcClock >= AGC_CLOCK_COUNT) {
+            m_agcClock = AGC_CLOCK_60HZ;
+        }
     }
     if (settingsKeys.contains("noModMode")) {
         m_noModMode = settings.m_noModMode;
@@ -667,6 +684,9 @@ QString RTLSDRSettings::getDebugString(const QStringList& settingsKeys, bool for
     }
     if (settingsKeys.contains("firTaps") || force) {
         ostr << " m_firTaps: " << m_firTaps.toStdString();
+    }
+    if (settingsKeys.contains("agcClock") || force) {
+        ostr << " m_agcClock: " << m_agcClock;
     }
     if (settingsKeys.contains("replayOffset") || force) {
         ostr << " m_replayOffset: " << m_replayOffset;

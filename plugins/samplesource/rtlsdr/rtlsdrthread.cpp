@@ -1833,6 +1833,10 @@ void RTLSDRThread::readChipRegisters()
     m_reg0d.store(block[0x0d]);
     m_reg0e.store(block[0x0e]);
 
+    // R1A holds RF mux/bypass bits 7:6, AGC clock bits 5:4 and PLL autotune bits 3:0, but
+    // R820T read mode always streams from register 0, so it is above the addressable block
+    // and is write-only here.
+
     // Decode the actual R820T IF filter bandwidth from page 0 registers 0x0A and 0x0B,
     // exactly as r82xx_set_bandwidth() programs them. The RF bandwidth control is only the
     // request; the chip quantises it to these low-pass steps plus high-pass corners.
@@ -3175,9 +3179,10 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     // (see rtlSdrDefaultRfMuxPloe): < 310 MHz filter in circuit, >= 310 MHz bypass. The switch
     // state is auto-set to that band default when tuning and is still explicitly settable:
     // checked forces bypass (bit 6), unchecked forces filter in circuit (earlier design).
-    // 0x28 keeps the driver's 60 Hz AGC clock (bit 5) and PLL 8 kHz autotune (bit 3)
-    // settings; a bare 0x20 here used to clear the PLL autotune bit on every settings message.
-    if (rawOk && (settingsKeys.contains("rfFiltBypass") || retuned || force))
+    // Bits 5:4 select the internal LNA/MIX hardware AGC clock (R1A[5:4]); bit 3 keeps the
+    // PLL 8 kHz autotune setting the driver uses (a bare 0x20 used to clear it).
+    if (rawOk && (settingsKeys.contains("rfFiltBypass") || settingsKeys.contains("agcClock")
+                  || retuned || force))
     {
         const qint64 deviceFreq = DeviceSampleSource::calculateDeviceCenterFrequency(
                 settings.m_centerFrequency,
@@ -3189,7 +3194,8 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                 settings.m_transverterMode);
         const uint8_t driverMux = rtlSdrDefaultRfMuxPloe((quint64) deviceFreq);
         const uint8_t polymux = driverMux & 0x03;
-        const uint8_t r26 = (uint8_t) (0x28 | polymux | (settings.m_rfFiltBypass ? 0x40 : 0x00));
+        const uint8_t r26 = (uint8_t) (0x08 | rtlSdrAgcClockBits(settings.m_agcClock)
+                                       | polymux | (settings.m_rfFiltBypass ? 0x40 : 0x00));
         if (r82xxWriteForced(m_dev, 0x1a, r26)) {
             chipTouched = true;
         } else {

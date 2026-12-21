@@ -86,6 +86,8 @@ SWGRtlSdrSettings::SWGRtlSdrSettings() {
     m_lnaVthLow_isSet = false;
     lnaVthHigh = 0;
     m_lnaVthHigh_isSet = false;
+    agcClock = 0;
+    m_agcClock_isSet = false;
     rfFiltPwr = 0;
     m_rfFiltPwr_isSet = false;
     rfFiltBypass = 0;
@@ -182,6 +184,8 @@ SWGRtlSdrSettings::init() {
     m_lnaVthLow_isSet = false;
     lnaVthHigh = 0;
     m_lnaVthHigh_isSet = false;
+    agcClock = 0;
+    m_agcClock_isSet = false;
     rfFiltPwr = 0;
     m_rfFiltPwr_isSet = false;
     rfFiltBypass = 0;
@@ -307,6 +311,7 @@ SWGRtlSdrSettings::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&mixVthHigh, pJson["mixVthHigh"], "qint32", "");
     ::SWGSDRangel::setValue(&lnaVthLow, pJson["lnaVthLow"], "qint32", "");
     ::SWGSDRangel::setValue(&lnaVthHigh, pJson["lnaVthHigh"], "qint32", "");
+    ::SWGSDRangel::setValue(&agcClock, pJson["agcClock"], "qint32", "");
     ::SWGSDRangel::setValue(&rfFiltPwr, pJson["rfFiltPwr"], "qint32", "");
     ::SWGSDRangel::setValue(&rfFiltBypass, pJson["rfFiltBypass"], "qint32", "");
     ::SWGSDRangel::setValue(&swAgc, pJson["swAgc"], "qint32", "");
@@ -429,6 +434,9 @@ SWGRtlSdrSettings::asJsonObject() {
     }
     if(m_lnaVthHigh_isSet){
         obj->insert("lnaVthHigh", QJsonValue(lnaVthHigh));
+    }
+    if(m_agcClock_isSet){
+        obj->insert("agcClock", QJsonValue(agcClock));
     }
     if(m_rfFiltPwr_isSet){
         obj->insert("rfFiltPwr", QJsonValue(rfFiltPwr));
@@ -770,6 +778,16 @@ SWGRtlSdrSettings::setLnaVthHigh(qint32 lnaVthHigh) {
 }
 
 qint32
+SWGRtlSdrSettings::getAgcClock() {
+    return agcClock;
+}
+void
+SWGRtlSdrSettings::setAgcClock(qint32 agcClock) {
+    this->agcClock = agcClock;
+    this->m_agcClock_isSet = true;
+}
+
+qint32
 SWGRtlSdrSettings::getRfFiltPwr() {
     return rfFiltPwr;
 }
@@ -1009,6 +1027,9 @@ SWGRtlSdrSettings::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_lnaVthHigh_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_agcClock_isSet){
             isObjectUpdated = true; break;
         }
         if(m_rfFiltPwr_isSet){

@@ -61,6 +61,13 @@ struct RTLSDRSettings {
 	int m_lnaVthLow;     //!< R0D[3:0] LNA agc detector threshold, low
 	int m_mixVthHigh;    //!< R0E[7:4] mixer agc detector threshold, high
 	int m_mixVthLow;     //!< R0E[3:0] mixer agc detector threshold, low
+	typedef enum {
+		AGC_CLOCK_1KHZ = 0,  //!< R1A[5:4] = 00: internal AGC loop update 1 kHz
+		AGC_CLOCK_250HZ = 1, //!< R1A[5:4] = 11: internal AGC loop update 250 Hz
+		AGC_CLOCK_60HZ = 2,  //!< R1A[5:4] = 10: internal AGC loop update 60 Hz (librtlsdr default)
+		AGC_CLOCK_COUNT = 3
+	} agcClock_t;
+	int m_agcClock;      //!< R1A[5:4] R820T internal LNA/MIX hardware AGC clock
 	bool m_rfFiltPwr;    //!< R25[7] PWD_RFFILT, RF tracking filter power (write-only)
 	bool m_rfFiltBypass; //!< force R26[7:6] RFMUX bypass (write-only); set to the driver band default on tune
 	bool m_swAgc;        //!< software AGC: plugin loop drives the RTL2832U IF_AGC pin (IF_AGC_MAN)
@@ -141,6 +148,15 @@ static inline quint8 rtlSdrDefaultRfMuxPloe(quint64 frequencyHz)
 static inline bool rtlSdrDefaultRfFilterBypass(quint64 frequencyHz)
 {
     return (rtlSdrDefaultRfMuxPloe(frequencyHz) & 0x40) != 0;
+}
+
+// R1A[5:4] AGC clock selector values from the R820T register description and the
+// librtlsdr tuner_r82xx.c initialisation comments (R10 keeps the s2 bit clear).
+static inline quint8 rtlSdrAgcClockBits(int agcClock)
+{
+    if (agcClock == RTLSDRSettings::AGC_CLOCK_1KHZ) return 0x00;
+    if (agcClock == RTLSDRSettings::AGC_CLOCK_250HZ) return 0x30;
+    return 0x20; // AGC_CLOCK_60HZ, the driver default
 }
 
 

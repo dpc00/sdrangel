@@ -950,6 +950,7 @@ static void rtlsdrEnforceStockFallback(
     RTLSDR_STOCK_REVERT(m_vgaCode, "vgaCode")
     RTLSDR_STOCK_REVERT(m_vgaMode, "vgaMode")
     RTLSDR_STOCK_REVERT(m_rtlAgc, "rtlAgc")
+    RTLSDR_STOCK_REVERT(m_agcClock, "agcClock")
     RTLSDR_STOCK_REVERT(m_lnaVthHigh, "lnaVthHigh")
     RTLSDR_STOCK_REVERT(m_lnaVthLow, "lnaVthLow")
     RTLSDR_STOCK_REVERT(m_mixVthHigh, "mixVthHigh")
@@ -1182,6 +1183,9 @@ void RTLSDRInput::webapiUpdateDeviceSettings(
     if (deviceSettingsKeys.contains("mixVthLow")) {
         settings.m_mixVthLow = response.getRtlSdrSettings()->getMixVthLow();
     }
+    if (deviceSettingsKeys.contains("agcClock")) {
+        settings.m_agcClock = response.getRtlSdrSettings()->getAgcClock();
+    }
     if (deviceSettingsKeys.contains("rfFiltPwr")) {
         settings.m_rfFiltPwr = response.getRtlSdrSettings()->getRfFiltPwr() != 0;
     }
@@ -1270,6 +1274,7 @@ void RTLSDRInput::webapiFormatDeviceSettings(SWGSDRangel::SWGDeviceSettings& res
     response.getRtlSdrSettings()->setLnaVthLow(settings.m_lnaVthLow);
     response.getRtlSdrSettings()->setMixVthHigh(settings.m_mixVthHigh);
     response.getRtlSdrSettings()->setMixVthLow(settings.m_mixVthLow);
+    response.getRtlSdrSettings()->setAgcClock(settings.m_agcClock);
     response.getRtlSdrSettings()->setRfFiltPwr(settings.m_rfFiltPwr ? 1 : 0);
     response.getRtlSdrSettings()->setRfFiltBypass(settings.m_rfFiltBypass ? 1 : 0);
     const bool rawOk = rtlsdrRawRegisterAccessAvailable();
@@ -1456,6 +1461,9 @@ void RTLSDRInput::webapiReverseSendSettings(const QList<QString>& deviceSettings
     }
     if (deviceSettingsKeys.contains("rfFiltBypass") || force) {
         swgRtlSdrSettings->setRfFiltBypass(settings.m_rfFiltBypass ? 1 : 0);
+    }
+    if (deviceSettingsKeys.contains("agcClock") || force) {
+        swgRtlSdrSettings->setAgcClock(settings.m_agcClock);
     }
     if (deviceSettingsKeys.contains("swAgc") || force) {
         swgRtlSdrSettings->setSwAgc(settings.m_swAgc ? 1 : 0);

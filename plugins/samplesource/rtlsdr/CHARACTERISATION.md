@@ -931,3 +931,29 @@ Raw A/B data from this run: `sagc_rssi_stageab_seg.csv`, `sagc_rssi_stageab_ch.c
 `sagc_rssi_boundary_seg.csv`, `sagc_rssi_boundary_ch.csv`, `sagc_rssi_baseline3_dev.csv`,
 `sagc_rssi_baseline3_ch.csv`, `sagc_rssi_ab1_dev.csv`, `sagc_rssi_ab1_ch.csv` in the session
 temp folder (`C:\Users\donal\AppData\Local\Temp\opencode`).
+
+## 17. Hardware LNA/MIX AGC handover, R1A AGC clock and write-only registers (2026-12-21)
+
+- **LNA AGC switch-on transient (1090 MHz, live ADS-B):** with LNA AGC and MIX AGC off for
+  a long period and SAGC off at a fixed VGA word (2819, near-clipping), manual LNA 15 / MIX 14
+  measured window RMS -24.2 dBFS. Enabling LNA AGC alone first dropped RMS to -26.4 dBFS at
+  0.3 s, then -35.3 dBFS at 0.8-1.1 s, then recovered to -27.1 dBFS at 1.3 s and -26.2 dBFS
+  by 1.8-3.0 s. The settled gain was roughly 1-2 dB below manual LNA 15 (approximately index
+  12-13 on the nominal table; that high-VGA scan was near clipping so the index is approximate).
+  A second enable immediately after recent AGC use showed no bounce and settled within signal
+  drift of manual LNA 15. The glitch is therefore an internal loop-state catch-up after the
+  hardware AGC has been idle, not a permanent gain change.
+- **What the chip reports:** in LNA AGC mode R05[4] clears but R05[3:0] stays at the last
+  manual index (15); the RF indicator R03 changed from 0xF3 in manual to 0xF0 in AGC. The
+  selected internal LNA AGC gain is not available as a simple register index.
+- **R1A is write-only through the raw read API:** R820T read mode always streams from R0
+  through the last register before STOP, so reading with start register 0x1A returns R0 (chip
+  ID 0x96), not R1A. The readable 16-byte block R0..R0F is the limit on the RTL2832 bridge
+  (24 bytes fails); R1A is written whole like R25/R26 and its AGC clock bits cannot be read
+  back.
+- **AGC clock control:** R1A[5:4] selects the internal LNA/MIX hardware AGC update clock.
+  Added to Wide view and WebAPI as `agcClock`: 0 = 1 kHz (`R1A[5:4] = 00`), 1 = 250 Hz
+  (`11`), 2 = 60 Hz (`10`, the librtlsdr initialisation default). The RF-mux R1A write now
+  merges the selected clock bits with the bypass/polymux and PLL autotune bit instead of
+  hard-coding 0x20. The clock affects only the tuner's built-in LNA/MIX AGC loops, not SAGC
+  or DAGC. The selector is a write-only control; its readout follows the setting.
