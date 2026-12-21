@@ -957,3 +957,75 @@ temp folder (`C:\Users\donal\AppData\Local\Temp\opencode`).
   merges the selected clock bits with the bypass/polymux and PLL autotune bit instead of
   hard-coding 0x20. The clock affects only the tuner's built-in LNA/MIX AGC loops, not SAGC
   or DAGC. The selector is a write-only control; its readout follows the setting.
+
+## 18. External tuner research and driver findings (2026-12-21)
+
+### 18.1 Published R820T behaviour relevant to gain and decoding
+
+- **"Some Measurements on E4000 and R820 Tuners"** (2013, rtl-sdr.com PDF): the R820T has a
+  digitally tuned RF tracking filter after the LNA; below 310 MHz the filter is in circuit,
+  and manual gain reduction improves the overload/1 dB compression limit almost linearly
+  (about 12/20/30 dB improvement for 11/20/30 dB gain reduction). Enabling **Tuner AGC**
+  degraded the overload limit by about **10 dB at both 145 and 435 MHz, independent of the
+  gain setting**; RTL/digital AGC gave no useful overload benefit. The paper recommends manual
+  gain and avoiding the built-in AGCs.
+- **R820T datasheet figures** (quoted in ADS-B/SDR discussions): maximum input +10 dBm is a
+  survival limit, not a linear-operation limit; IIP3 is about **−7.5 dBm at LNA max gain**
+  versus **+35 dBm at LNA min gain**. Strong off-frequency signals therefore create mixing
+  products at high LNA gain well before clipping. This is why LNA-first is not automatically
+  best at every signal environment and why hardware AGC experiments should be run in situ.
+- **Gain tables in librtlsdr** are measured single-point values (Racal 6103E at 928 MHz,
+  −60 dBm input, 2013) and are not calibrated per R820T device or at 1090 MHz. The LNA/MIX
+  tables are step increments accumulated by `r82xx_set_gain()`; our own measurements at
+  1090 MHz already showed the nominal LNA steps overstating real gain changes.
+- **R1A fields** (R820T register description): bits 7:6 `rfmux` = 00 LPF tracking filter,
+  01 bypass, 10/11 HPF; bits 5:4 `agc_clks1,s0` = hardware LNA/MIX AGC clock (00 1 kHz,
+  11 250 Hz, 10 60 Hz as left by librtlsdr init; R10 bit supplies the third clock-select bit);
+  bits 3:2 `pll_auto_clks1,s0` = PLL autotune clock (00 128 kHz, 01 32 kHz, 10 8 kHz);
+  bits 1:0 polymux band/impedance selection. `r82xx_set_mux()` masks R1A with 0xc3 so tuning
+  preserves the AGC/PLL clock bits; `r82xx_set_pll()` programs 128 kHz during acquisition and
+  8 kHz after lock.
+- Reference URLs:
+  - https://www.rtl-sdr.com/wp-content/uploads/2013/08/Some-Measurements-on-E4000-and-R820-Tuners.pdf
+  - https://discussions.flightaware.com/t/sdr-dongle-how-hot-can-the-input-be/16397
+  - https://csclub.uwaterloo.ca/~pbarfuss/digitalocean/R820TRegisters.pdf
+  - https://github.com/rtlsdrblog/rtl-sdr-blog
+
+### 18.2 ADS-B AGC decode pilot (1090 MHz, matched level)
+
+A four-configuration interleaved pilot compared manual LNA15/MIX14, LNA AGC only, MIX AGC only
+and both AGCs at 1090 MHz with SAGC off, each calibrated to the same −35 dBFS ADC RMS by
+adjusting the VGA pin word (1186 / 1600 / 1132 / 1691). Cycle 1 (about 3 aircraft) measured
+total frames/s 12.47 manual, 9.05 LNA AGC, 9.06 MIX AGC, 5.95 both; frame/correlator-match
+ratio 4.73% manual vs 3.51% / 3.37% / 2.39%. Live traffic dropped almost to zero in cycles 2–3,
+so the later cycles are unusable and this pilot is **not conclusive**. It shows no evidence
+that LNA or MIX AGC improves ADS-B decoding; combined with the published overload measurements
+it supports keeping manual LNA-first as the default while keeping AGCs available for testing.
+
+### 18.3 librtlsdr bugs found and fixed in the fork
+
+- **Raw read offsets:** `rtlsdr_r82xx_read_reg()`/`read_block(start_reg)` previously passed
+  the address to R820T read mode, which always streams from R0, so a read of R1A returned R0
+  (0x96). Fixed the fork to read R0..R(reg+len-1) and return the requested tail, with bounds
+  checks (PR rtlsdrblog/rtl-sdr-blog#93).
+- **Raw RTL2832U read errors:** `rtlsdr_rtl2832_read_reg()` returned success with data from
+  an unchecked, uninitialized USB transfer. Fixed to check the transfer length directly.
+- **PLL lock reporting:** `r82xx_set_pll()` returned 0 on lock failure, so `r82xx_set_freq()`
+  and `rtlsdr_set_center_freq()` reported failure as success and stored the new frequency.
+  Fixed to return -1, propagate failure, restore the 8 kHz post-lock autotune clock even on
+  failure, and update shadow registers only after successful I2C chunks.
+  (PR rtlsdrblog/rtl-sdr-blog#94).
+- **Missing settle delays:** the rtl-sdr-blog tree had all `usleep_range`/`msleep` calls in
+  the R820T path commented out. With an optimized MSVC build the immediate lock/calibration
+  read failed; restored portable 10 ms PLL lock polls, 1 ms filter-calibration steps, 5 ms
+  xtal check and 10 ms LNA setup.
+- **Zero-frequency direct-sampling bug:** `r820t_set_bw()` called
+  `rtlsdr_set_center_freq(dev, dev->freq)` during sample-rate setup when `dev->freq == 0`.
+  The fork's auto direct-sampling rule treated 0 as HF and powered the R820T down into direct
+  sampling input 2, making the first real tune fail lock. Fixed by skipping the zero-frequency
+  retune and not auto-enabling direct sampling for `freq == 0`. Verified with standalone
+  `rtl_sdr -f 1090000000 -s 2400000` and live SDRangel ADS-B (PLL lock true, decoding).
+- **Power note:** because the failed-lock path left R1A at the 128 kHz acquisition clock
+  instead of returning to 8 kHz, a failed/repeated tune could leave the PLL autotune loop
+  running at its high-rate setting and increase current draw/heat. The fixed DLL restores
+  8 kHz on both lock success and failure; the deployed working build is locked and decoding.
