@@ -2194,8 +2194,11 @@ void ADSBDemodTracker::handleADSB(
         .arg(CalcDb::dbPower(aircraft->m_correlation), 3, 'f', 1)
         .arg(CalcDb::dbPower(aircraft->m_maxCorrelation), 3, 'f', 1));
     m_correlationOnesAvg(correlationOnes);
+    aircraft->m_correlationOnesAvg(correlationOnes);
+    aircraft->m_rssi = CalcDb::dbPower(aircraft->m_correlationOnesAvg.instantAverage());
+    aircraft->m_rssiValid = true;
     aircraft->setCell(ADSB_COL_RSSI, QString("%1")
-        .arg(CalcDb::dbPower(m_correlationOnesAvg.instantAverage()), 3, 'f', 1));
+        .arg(aircraft->m_rssi, 3, 'f', 1));
 
     // Check to see if we need to emit a notification about this aircraft
     checkDynamicNotification(aircraft);
@@ -5007,6 +5010,8 @@ void ADSBDemodTracker::sendAircraftReport()
         aircraftReport.m_minCorrelation = aircraft->m_minCorrelation;
         aircraftReport.m_maxCorrelation = aircraft->m_maxCorrelation;
         aircraftReport.m_correlation = aircraft->m_correlation;
+        aircraftReport.m_rssi = aircraft->m_rssi;
+        aircraftReport.m_rssiValid = aircraft->m_rssiValid;
 
         report.append(aircraftReport);
 

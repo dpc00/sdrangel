@@ -121,6 +121,8 @@ public:
             float m_minCorrelation;
             float m_maxCorrelation;
             float m_correlation;
+            float m_rssi;
+            bool m_rssiValid;
 
             AircraftReport() :
                 m_latitude(0.0f), m_longitude(0.0f), m_altitude(0), m_groundSpeed(0),
@@ -137,7 +139,8 @@ public:
                 m_roll(0.0f), m_rollValid(false), m_turnRate(0.0f), m_turnRateValid(false),
                 m_range(0.0f), m_azimuth(0.0f), m_elevation(0.0f),
                 m_adsbFrameCount(0), m_modesFrameCount(0),
-                m_minCorrelation(0.0f), m_maxCorrelation(0.0f), m_correlation(0.0f)
+                m_minCorrelation(0.0f), m_maxCorrelation(0.0f), m_correlation(0.0f),
+                m_rssi(0.0f), m_rssiValid(false)
             {}
         };
 

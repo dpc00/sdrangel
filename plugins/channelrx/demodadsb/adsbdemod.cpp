@@ -734,6 +734,9 @@ void ADSBDemod::webapiFormatChannelReport(SWGSDRangel::SWGChannelReport& respons
         aircraftState->setMinCorrelation(report.m_minCorrelation);
         aircraftState->setMaxCorrelation(report.m_maxCorrelation);
         aircraftState->setCorrelation(report.m_correlation);
+        if (report.m_rssiValid) {
+            aircraftState->setRssi(report.m_rssi);
+        }
 
         list->append(aircraftState);
     }

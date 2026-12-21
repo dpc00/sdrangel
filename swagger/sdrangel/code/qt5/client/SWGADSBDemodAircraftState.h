@@ -100,6 +100,8 @@ public:
     void setMaxCorrelation(float max_correlation);
     float getCorrelation();
     void setCorrelation(float correlation);
+    float getRssi();
+    void setRssi(float rssi);
 
     virtual bool isSet() override;
 
@@ -135,6 +137,7 @@ private:
     float min_correlation; bool m_min_correlation_isSet;
     float max_correlation; bool m_max_correlation_isSet;
     float correlation; bool m_correlation_isSet;
+    float rssi; bool m_rssi_isSet;
 };
 
 }

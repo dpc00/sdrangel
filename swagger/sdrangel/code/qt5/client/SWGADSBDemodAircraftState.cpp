@@ -78,6 +78,8 @@ SWGADSBDemodAircraftState::SWGADSBDemodAircraftState() {
     m_max_correlation_isSet = false;
     correlation = 0.0f;
     m_correlation_isSet = false;
+    rssi = 0.0f;
+    m_rssi_isSet = false;
 }
 
 SWGADSBDemodAircraftState::~SWGADSBDemodAircraftState() {
@@ -141,6 +143,8 @@ void SWGADSBDemodAircraftState::init() {
     m_max_correlation_isSet = false;
     correlation = 0.0f;
     m_correlation_isSet = false;
+    rssi = 0.0f;
+    m_rssi_isSet = false;
 }
 
 void SWGADSBDemodAircraftState::cleanup() {
@@ -213,6 +217,7 @@ void SWGADSBDemodAircraftState::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&min_correlation, pJson["minCorrelation"], "float", "");
     ::SWGSDRangel::setValue(&max_correlation, pJson["maxCorrelation"], "float", "");
     ::SWGSDRangel::setValue(&correlation, pJson["correlation"], "float", "");
+    ::SWGSDRangel::setValue(&rssi, pJson["rssi"], "float", "");
 }
 
 QString SWGADSBDemodAircraftState::asJson () {
@@ -305,6 +310,9 @@ QJsonObject* SWGADSBDemodAircraftState::asJsonObject() {
     }
     if(m_correlation_isSet){
         obj->insert("correlation", QJsonValue(correlation));
+    }
+    if(m_rssi_isSet){
+        obj->insert("rssi", QJsonValue(rssi));
     }
     return obj;
 }
@@ -547,6 +555,15 @@ SWGADSBDemodAircraftState::setCorrelation(float correlation) {
     this->correlation = correlation;
     this->m_correlation_isSet = true;
 }
+float
+SWGADSBDemodAircraftState::getRssi() {
+    return rssi;
+}
+void
+SWGADSBDemodAircraftState::setRssi(float rssi) {
+    this->rssi = rssi;
+    this->m_rssi_isSet = true;
+}
 
 bool SWGADSBDemodAircraftState::isSet(){
     bool isObjectUpdated = false;
@@ -630,6 +647,9 @@ bool SWGADSBDemodAircraftState::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_correlation_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_rssi_isSet){
             isObjectUpdated = true; break;
         }
     }while(false);
