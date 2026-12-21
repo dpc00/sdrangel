@@ -167,6 +167,7 @@ RTLSDRThread::RTLSDRThread(rtlsdr_dev_t* dev, SampleSinkFifo* sampleFifo, Replay
     g_controlFailures.store(0);
     g_consecutiveControlFailures.store(0);
     g_controlFault.store(false);
+    m_stopping.store(false);
 
     // Keep all USB control-plane work off the DSP engine thread (which consumes the sample
     // FIFO) and off the librtlsdr read-loop thread (where control transfers do not land).
@@ -200,27 +201,11 @@ RTLSDRThread::~RTLSDRThread()
     if (m_running) {
         stopWork();
     }
-    if (m_controlThread) {
-        auto stopTimers = [this]() {
-            m_deTimer.stop();
-            m_centerTimer.stop();
-            m_adsbAgcTimer.stop();
-            m_agcProbeTimer.stop();
-        };
-        if (m_controlContext && m_controlThread->isRunning()) {
-            if (QThread::currentThread() == m_controlThread) {
-                stopTimers();
-            } else {
-                QMetaObject::invokeMethod(m_controlContext, stopTimers, Qt::BlockingQueuedConnection);
-            }
-        }
-        m_controlThread->quit();
-        m_controlThread->wait();
-        delete m_controlContext;
-        m_controlContext = nullptr;
-        delete m_controlThread;
-        m_controlThread = nullptr;
-    }
+    shutdownControl();
+    delete m_controlContext;
+    m_controlContext = nullptr;
+    delete m_controlThread;
+    m_controlThread = nullptr;
 }
 
 void RTLSDRThread::startWork()
@@ -235,22 +220,14 @@ void RTLSDRThread::startWork()
 
 void RTLSDRThread::stopWork()
 {
+    m_stopping.store(true);     // no queued callback/timer may issue another control transfer
     m_deRunning.store(false);   // a run cannot continue without samples
-    auto stopTimers = [this]() {
-        m_deTimer.stop();
-        m_centerTimer.stop();
-        m_agcProbeTimer.stop();
-        adsbAgcStop();
-    };
-    if (m_controlThread && m_controlContext && m_controlThread->isRunning()) {
-        if (QThread::currentThread() == m_controlThread) {
-            stopTimers();
-        } else {
-            QMetaObject::invokeMethod(m_controlContext, stopTimers, Qt::BlockingQueuedConnection);
-        }
-    } else {
-        stopTimers();
-    }
+    m_swAgcActive.store(false);
+    // Join the control thread BEFORE cancelling the async read. This guarantees that no
+    // libusb control transfer is in flight while rtlsdr_read_async() frees its async
+    // transfers; doing it the other way round crashed in libusb's critical section when
+    // the device was closed/reloaded after a USB error.
+    shutdownControl();
 
     if (m_running)
     {
@@ -318,7 +295,45 @@ void RTLSDRThread::run()
 #endif
     }
 
+    m_stopping.store(true);
+    m_swAgcActive.store(false);
+    // Stop the control thread before this worker finishes: Qt's finished() handler may
+    // immediately delete this object, and the RTLSDRInput teardown may close the device.
+    shutdownControl();
     m_running = false;
+}
+
+void RTLSDRThread::shutdownControl()
+{
+    QMutexLocker shutdownLocker(&m_shutdownMutex);
+    m_stopping.store(true);
+    m_swAgcActive.store(false);
+    if (!m_controlThread) {
+        return;
+    }
+    auto stopTimers = [this]() {
+        m_deTimer.stop();
+        m_centerTimer.stop();
+        m_adsbAgcTimer.stop();
+        m_agcProbeTimer.stop();
+        m_adsbAgcRunning = false;
+    };
+    if (m_controlThread->isRunning()) {
+        if (QThread::currentThread() == m_controlThread) {
+            stopTimers();
+            return;
+        }
+        if (m_controlContext) {
+            // BlockingQueued runs behind any lambda already queued on the control thread.
+            // Those lambdas see m_stopping and return without touching m_dev; one already
+            // inside a transfer finishes before this returns.
+            QMetaObject::invokeMethod(m_controlContext, stopTimers, Qt::BlockingQueuedConnection);
+        }
+    }
+    if (QThread::currentThread() != m_controlThread) {
+        m_controlThread->quit();
+        m_controlThread->wait();
+    }
 }
 
 //  Decimate according to specified log2 (ex: log2=4 => decim=16)
@@ -1603,6 +1618,7 @@ void RTLSDRThread::requestDeStart()
 {
     m_deStartRequested.store(true);
     QMetaObject::invokeMethod(m_controlContext, [this]() {
+        if (m_stopping.load()) return;
         if (m_deStartRequested.exchange(false) && !m_deRunning.load()) {
             deStart();
         }
@@ -1613,6 +1629,7 @@ void RTLSDRThread::requestDeStop()
 {
     m_deStopRequested.store(true);
     QMetaObject::invokeMethod(m_controlContext, [this]() {
+        if (m_stopping.load()) return;
         if (m_deStopRequested.exchange(false) && m_deRunning.load()) {
             deStop(true);
         }
@@ -1671,7 +1688,7 @@ void RTLSDRThread::deStart()
 
 void RTLSDRThread::deTick()
 {
-    if (controlFaulted()) {
+    if (controlFaulted() || m_stopping.load()) {
         m_deTimer.stop();
         m_deRunning.store(false);
         return;
@@ -2246,7 +2263,7 @@ bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, bool live)
 
 bool RTLSDRThread::swAgcStart()
 {
-    if (!r82xxRawApi().available() || controlFaulted()) {
+    if (!r82xxRawApi().available() || controlFaulted() || m_stopping.load()) {
         return false;
     }
     if (m_swAgcActive.load()) {
@@ -2380,10 +2397,10 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     const bool stageChanged = (lna != m_swAgcLnaApplied.load())
                            || (mix != m_swAgcMixApplied.load())
                            || (vgaWord != m_swAgcApplied.load());
-    if (m_swAgcActive.load() && !controlFaulted() && stageChanged && !m_swAgcApplyPending.exchange(true)) {
+    if (m_swAgcActive.load() && !m_stopping.load() && !controlFaulted() && stageChanged && !m_swAgcApplyPending.exchange(true)) {
         QMetaObject::invokeMethod(m_controlContext, [this]() {
             m_swAgcApplyPending.store(false);
-            if (!m_swAgcActive.load() || controlFaulted()) {
+            if (!m_swAgcActive.load() || m_stopping.load() || controlFaulted()) {
                 return;
             }
             const int l = m_swAgcLnaTarget.load();
@@ -2415,6 +2432,7 @@ void RTLSDRThread::requestAgcGainProbe()
 {
     m_agcProbeRequested.store(true);
     QMetaObject::invokeMethod(m_controlContext, [this]() {
+        if (m_stopping.load()) return;
         if (!m_agcProbeRequested.exchange(false)) {
             return;
         }
@@ -2609,7 +2627,7 @@ int RTLSDRThread::agcProbeLevel(float targetDb, int *wordOut, float *rmsOut)
 
 void RTLSDRThread::agcProbeTick()
 {
-    if (controlFaulted()) {
+    if (controlFaulted() || m_stopping.load()) {
         m_agcProbeTimer.stop();
         m_agcProbeState.store(3);
         return;
@@ -2795,7 +2813,7 @@ bool RTLSDRThread::applyFrontEndSliderPos(int pos, bool dryRun, int *lnaOut, int
 
 void RTLSDRThread::centerTick()
 {
-    if (controlFaulted()) {
+    if (controlFaulted() || m_stopping.load()) {
         m_centerTimer.stop();
         return;
     }
@@ -2887,7 +2905,7 @@ void RTLSDRThread::adsbAgcStop()
 
 void RTLSDRThread::adsbAgcTick()
 {
-    if (controlFaulted()) {
+    if (controlFaulted() || m_stopping.load()) {
         adsbAgcStop();
         return;
     }
@@ -2936,9 +2954,9 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
 {
     qDebug() << "RTLSDRThread::applySettings: force: " << force << settings.getDebugString(settingsKeys, force);
 
-    if (controlFaulted())
+    if (controlFaulted() || m_stopping.load())
     {
-        qWarning("RTLSDRThread::applySettings: control link faulted; ignoring device settings");
+        qWarning("RTLSDRThread::applySettings: control link faulted/stopping; ignoring device settings");
         return false;
     }
 

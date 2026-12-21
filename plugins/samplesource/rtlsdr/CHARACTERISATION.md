@@ -1081,6 +1081,45 @@ was present and are superseded by the frame rates above. A returning `-9` would 
 only after the single retry, and an unrecovered sequence stops the engine instead of
 restarting it.
 
+### 19.4 USB-error teardown crash: control-thread/libbtlsdr race (2026-12-21)
+
+Crash dump `sdrangel.exe.14280.dmp` (and the earlier `6276`/`7808`/`20936` crashes)
+faults at the same `ntdll.dll+0x1a12d` `RtlpWaitOnCriticalSection` access violation.
+Using the WinDbg package's `cdb.exe -z <dump> -cf script` (the Store app alias is
+`WinDbgX.exe`; the real `cdb.exe` is under
+`C:\Program Files\WindowsApps\Microsoft.WinDbg_*\amd64\cdb.exe`), the faulting thread is
+`RTLSDRControl` inside:
+
+`RTLSDRThread::swAgcStep` queued lambda -> `swAgcApplyStages` -> `swAgcApplyValueFast` ->
+`rtl2832SetIfAgcWordLive` -> `rtl2832WriteRegExact` -> `rtl2832WriteReg` ->
+`rtlsdr_rtl2832_write_reg` -> `libusb_control_transfer` -> libusb events -> libusb
+critical section -> `ntdll!RtlpWaitOnCriticalSection` (write to null critical-section
+debug pointer). Simultaneously the main/GUI thread is in `RTLSDRThread::~RTLSDRThread`
+waiting with a blocking queued `stopTimers` call, after the worker exited on
+`async read error: -5` / transfer STALL (`cb transfer status: 4`). The device was being
+torn down/closed while a queued SAGC transfer was still executing in the control thread;
+libusb's context had been freed/cleared, so entering its critical section crashed.
+
+Fix:
+- Add `RTLSDRThread::m_stopping` and `shutdownControl()`.
+- `shutdownControl()` sets stopping, clears SAGC active, stops timers via blocking queued
+  call on the control thread (which waits behind any in-flight lambda; queued lambdas see
+  `m_stopping` and return without touching `m_dev`), then quits and joins the control
+  thread. It is serialised with a mutex and is idempotent.
+- `stopWork()` now joins the control thread **before** cancelling the async read, so no
+  control transfer overlaps `rtlsdr_read_async()` freeing its transfers; `run()` also calls
+  `shutdownControl()` before emitting `finished()`.
+- `RTLSDRInput::closeDevice()`, the destructor's device-lost path, and the finished()
+  handler all call `shutdownControl()` before releasing/abandoning the handle.
+- All queued control lambdas/timers (SAGC, DE, AGC probe, ADS-B slow AGC, applySettings)
+  refuse to run when stopping.
+
+Verified on the installed pair (`rtlsdr.dll` `960212E09420...`, `inputrtlsdr.dll`
+`A92CB325DE4D...`): running at 1090 MHz ADS-B cleanly started/decoded (36 ADS-B / 54 Mode-S
+frames in 8 s, SNR 2.4 dB reading, zero errors), configuration reload while streaming left
+the app alive and decoding again (48 ADS-B / 63 Mode-S frames), and closing the window while
+streaming exited cleanly with **no new crash dump** and the dongle still `OK`.
+
 ## 20. Thermal field report and temperature-probe A/B plan (2026-12-21)
 
 After the final fixed build was installed, SDRangel ran continuously for several hours on

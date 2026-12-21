@@ -201,6 +201,10 @@ RTLSDRInput::~RTLSDRInput()
         // reclaim it instead of closing it, but try to put the tuner into standby
         // first so a still-powered dongle does not stay hot.
         qWarning("RTLSDRInput::~RTLSDRInput: device lost, abandoning the handle");
+        if (m_rtlSDRThread) {
+            m_rtlSDRThread->stopWork();
+            m_rtlSDRThread->shutdownControl();
+        }
         powerDownBeforeAbandon(m_dev);
         m_dev = nullptr;
     }
@@ -398,6 +402,11 @@ bool RTLSDRInput::start()
             if (generation != m_workerGeneration) {
                 return; // worker was already replaced or stopped normally
             }
+            // Join the control thread before dropping the pointer; the worker also does
+            // this at the end of run(), and it is idempotent.
+            if (m_rtlSDRThread) {
+                m_rtlSDRThread->shutdownControl();
+            }
             m_rtlSDRThread = nullptr;
             m_running = false; // allow a later start() to create a new worker
             // librtlsdr leaves its async transfers in an unusable state when
@@ -573,6 +582,13 @@ void RTLSDRInput::checkDeviceResponsive()
 
 void RTLSDRInput::closeDevice()
 {
+    // Never close/free the librtlsdr handle while the control thread can still issue a
+    // usb control transfer. stopWork() joins the control thread before cancelling the read.
+    if (m_rtlSDRThread) {
+        m_rtlSDRThread->stopWork();
+        m_rtlSDRThread->shutdownControl();
+    }
+
     if (m_dev != nullptr)
     {
         // A handle left behind by a failed async read (m_deviceNeedsReopen) is not safe

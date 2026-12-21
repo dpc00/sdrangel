@@ -52,6 +52,9 @@ public:
 
 	void startWork();
 	void stopWork();
+	// Stop and join the control thread. Call before any rtlsdr_close/deinit so a queued
+	// SAGC/register write cannot enter libusb on a freed context.
+	void shutdownControl();
 	MessageQueue *getInputMessageQueue() { return &m_inputMessageQueue; }
     bool errorExit() const { return m_errorExit.load(); }
     int ioErrorCount() const { return m_ioErrors.load(); }
@@ -123,6 +126,8 @@ private:
 	QWaitCondition m_startWaiter;
 	bool m_running;
     std::atomic<bool> m_errorExit{false}; //!< the read ended with a USB error, not a requested stop
+    std::atomic<bool> m_stopping{false}; //!< control-thread work must not touch the device after this
+    QMutex m_shutdownMutex; //!< serialises control-thread shutdown from worker and owner threads
 
 	rtlsdr_dev_t* m_dev;
 	SampleVector m_convertBuffer;
