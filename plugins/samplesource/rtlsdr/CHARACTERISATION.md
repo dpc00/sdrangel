@@ -1084,11 +1084,14 @@ restarting it.
 ## 20. Thermal field report and temperature-probe A/B plan (2026-12-21)
 
 After the final fixed build was installed, SDRangel ran continuously for several hours on
-1090 MHz ADS-B (2.4 MS/s, SAGC clip-guard profile) and the NESDR SMArt v5 stayed warm, **not
-at the high peak temperature previously reached over a comparable continuous run**. This is
-a qualitative touch observation (no probe or ambient log yet), consistent with the removal
-of the control-transfer storm / duplicate live-stream re-init / restart-and-no-standby
-paths; it is not yet a measured thermal result.
+1090 MHz ADS-B (2.4 MS/s, SAGC clip-guard profile). The user initially reported the NESDR
+SMArt v5 stayed warm rather than reaching its previous high peak, but later reported
+flu-like symptoms and said their heat perception is flawed. That touch observation is
+therefore **unreliable and is not evidence of a thermal improvement**. The thermal benefit
+remains an unverified hypothesis pending objective probe/IR-camera A/B testing; no probe or
+ambient log has been recorded yet. The code path is consistent with less stress (duplicate
+live-stream re-init, retry storm, auto-restart and no-standby paths removed), but that is
+not a measured thermal result.
 
 A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is

@@ -12,10 +12,11 @@ Software: installed SDRangel in `C:\Program Files\SDRangel\bin`
 
 After the final fix was installed at 10:10 local time, SDRangel ran continuously for several
 hours on ADS-B (1090 MHz, 2.4 MS/s, SAGC ADS-B clip-guard profile, same enclosure and USB
-port). The dongle was still only warm, not at the high peak temperature it used to reach
-over a comparable continuous period before the control-transfer/direct-sampling fixes. This
-is a subjective touch/heat observation without a temperature probe or logged ambient, so it
-is recorded as a strong field indication, not a quantitative result.
+port). The user initially reported the dongle still felt only warm rather than reaching its
+previous high peak, but later reported flu-like symptoms and said their heat perception is
+flawed. This touch observation is therefore **unreliable and is not evidence of a thermal
+improvement**. No temperature probe or logged ambient was used; the thermal benefit remains
+an unverified hypothesis pending the objective A/B test below.
 
 Previous behaviour for comparison: before the fixes, the log showed bursts of
 `rtlsdr_demod_write_reg failed with -9` (187 in one run), async bulk status 4/5, a
@@ -59,7 +60,7 @@ pre-fix build under identical RF, gain, ambient and USB conditions.
 
 | Date | Build (hashes) | Duration | Ambient | Start temp | 5 min | 15 min | 30 min | Max temp | Log errors | Frames/s | Notes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | qualitative: warm, not previous high peak |
+| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | touch observation invalidated: observer reported flu-like symptoms / flawed heat perception; objective probe needed |
 | | | | | | | | | | | | |
 
 ## Notes to keep
