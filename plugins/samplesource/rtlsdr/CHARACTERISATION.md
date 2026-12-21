@@ -1092,15 +1092,26 @@ it supports keeping manual LNA-first as the default while keeping AGCs available
    indefinitely. This turns transient EP0 stalls into one successful retry instead of a
    stderr flood and caller failure.
 
-### 19.3 Verification limits and next test
+### 19.3 Live verification after the fixes (2026-12-21)
 
 A clean rebuild of `inputrtlsdr.dll` and `rtlsdr.dll` succeeded; exports checked
-(`rtlsdr_deinit_baseband` present). No live dongle test was run after these fixes: the unit
-was unplugged because it had become hot and the power outage was expected. On a cooled
-unit, the first check is that starting ADS-B streaming produces **zero**
-`rtlsdr_demod_write_reg failed with -9` lines; if any unrecovered failures appear, the
-engine must stop within about 1 s and the log must show the error-stop with no auto-restart,
-and the dongle must be allowed to cool before any further attempt. The register-level values
-(R05/R07/R0C/R0D/R0E/R19/R1A and RTL2832U IF_AGC_MAN) were re-audited against the driver
-initialisation and RTL2832U datasheet Table 2; no out-of-spec or powered-down/clock-boost
-setting was found in the ADS-B path.
+(`rtlsdr_deinit_baseband` present) and both installed into `C:\Program Files\SDRangel\bin`.
+
+- **25 s smoke run:** installed SDRangel, ADS-B 1090 MHz, PLL locked, 14 ADS-B / 19 Mode-S
+  frames decoded, **zero** `-9` or other control-transfer errors, no `Disabled direct
+  sampling mode` lines (the duplicate force-apply path is gone).
+- **300 s soak:** continuous ADS-B 1090 MHz, PLL locked at every check, 163 ADS-B / 164
+  Mode-S frames decoded, **zero** USB/control errors for the whole 5 minutes, no async
+  read errors, no PLL failures, no health-timer stops. `NESDR SMArt v5` reported
+  `Status=OK / CM_PROB_NONE` at every 10 s poll. SDRangel closed cleanly and no SDR
+  process was left running.
+- **Temperature:** the dongle was warm, not hot, after 5 minutes — noticeably cooler than
+  its previous behaviour where `-9` errors appeared within 15–20 s and the device dropped
+  off the bus by about 3.5 minutes. This supports the retry-storm / duplicate force-apply
+  and missing standby as the heating mechanism.
+
+If unrecovered failures ever appear in a future run, the engine must stop within about 1 s
+and the log must show the error-stop with no auto-restart; let the dongle cool before any
+further attempt. The register-level values (R05/R07/R0C/R0D/R0E/R19/R1A and RTL2832U
+IF_AGC_MAN) were re-audited against the driver initialisation and RTL2832U datasheet
+Table 2; no out-of-spec or powered-down/clock-boost setting was found in the ADS-B path.
