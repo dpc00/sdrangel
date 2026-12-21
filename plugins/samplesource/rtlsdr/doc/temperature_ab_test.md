@@ -18,6 +18,11 @@ flawed. This touch observation is therefore **unreliable and is not evidence of 
 improvement**. No temperature probe or logged ambient was used; the thermal benefit remains
 an unverified hypothesis pending the objective A/B test below.
 
+Subsequent field report after the control-thread teardown crash fix: the user reported the
+device was **not "too hot to touch"** as it usually became during comparable runs. This is
+another qualitative field observation; it is encouraging but still not a substitute for the
+probe/IR-camera A/B measurement and logged ambient/operating point.
+
 Previous behaviour for comparison: before the fixes, the log showed bursts of
 `rtlsdr_demod_write_reg failed with -9` (187 in one run), async bulk status 4/5, a
 device drop, automatic reopen/restart loops, and an abandoned handle that skipped tuner
@@ -60,7 +65,7 @@ pre-fix build under identical RF, gain, ambient and USB conditions.
 
 | Date | Build (hashes) | Duration | Ambient | Start temp | 5 min | 15 min | 30 min | Max temp | Log errors | Frames/s | Notes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | touch observation invalidated: observer reported flu-like symptoms / flawed heat perception; objective probe needed |
+| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | first touch observation invalidated (observer reported flu-like symptoms / flawed heat perception); later report after teardown fix: not "too hot to touch"; objective probe still needed |
 | | | | | | | | | | | | |
 
 ## Notes to keep
