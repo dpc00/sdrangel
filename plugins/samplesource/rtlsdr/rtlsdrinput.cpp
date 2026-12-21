@@ -46,6 +46,71 @@
 #include "util/android.h"
 #endif
 
+#ifdef _WIN32
+# ifndef NOMINMAX
+#  define NOMINMAX
+# endif
+# include <windows.h>
+#else
+# include <dlfcn.h>
+#endif
+
+namespace {
+
+typedef int (*RtlSdrDeinitBasebandFn)(rtlsdr_dev_t *);
+
+// Best-effort tuner/R820T standby + RTL2832U DEMOD_CTL=0x20 power-down before a
+// poisoned handle is abandoned. The path is resolved at runtime because stock
+// librtlsdr releases do not export it. Without this the device keeps its tuner and
+// ADCs powered (DEMOD_CTL stays 0xE8) after an error-stop or reload, and stays hot.
+static RtlSdrDeinitBasebandFn resolveDeinitBaseband()
+{
+#ifdef _WIN32
+    static HMODULE module = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        const char *names[] = { "rtlsdr.dll", "librtlsdr.dll", "librtlsdr-0.dll", nullptr };
+        for (int i = 0; names[i] && !module; i++) {
+            module = GetModuleHandleA(names[i]);
+        }
+        if (!module) {
+            module = GetModuleHandleA(nullptr);
+        }
+    }
+    return module ? (RtlSdrDeinitBasebandFn) GetProcAddress(module, "rtlsdr_deinit_baseband") : nullptr;
+#else
+    static void *handle = nullptr;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        const char *libs[] = {
+            "librtlsdr.so.0", "librtlsdr.so", "librtlsdr.dylib", "librtlsdr.0.dylib", nullptr
+        };
+        for (int i = 0; libs[i] && !handle; i++) {
+            handle = dlopen(libs[i], RTLD_LAZY | RTLD_LOCAL);
+        }
+    }
+    return handle ? (RtlSdrDeinitBasebandFn) dlsym(handle, "rtlsdr_deinit_baseband") : nullptr;
+#endif
+}
+
+static void powerDownBeforeAbandon(rtlsdr_dev_t *dev)
+{
+    if (!dev) {
+        return;
+    }
+    RtlSdrDeinitBasebandFn fn = resolveDeinitBaseband();
+    if (fn) {
+        qWarning("RTLSDRInput: attempting tuner/demod standby before abandoning the handle");
+        fn(dev);
+    } else {
+        qWarning("RTLSDRInput: rtlsdr_deinit_baseband unavailable; cannot send tuner standby");
+    }
+}
+
+} // namespace
+
 MESSAGE_CLASS_DEFINITION(RTLSDRInput::MsgConfigureRTLSDR, Message)
 MESSAGE_CLASS_DEFINITION(RTLSDRInput::MsgStartStop, Message)
 MESSAGE_CLASS_DEFINITION(RTLSDRInput::MsgSaveReplay, Message)
@@ -92,11 +157,15 @@ RTLSDRInput::RTLSDRInput(DeviceAPI *deviceAPI) :
 
     m_restartTimer.setSingleShot(true);
     QObject::connect(&m_restartTimer, &QTimer::timeout, this, &RTLSDRInput::restartAfterError);
+    m_healthTimer.setInterval(1000);
+    QObject::connect(&m_healthTimer, &QTimer::timeout, this, &RTLSDRInput::checkDeviceResponsive);
 }
 
 RTLSDRInput::~RTLSDRInput()
 {
     qDebug("RTLSDRInput::~RTLSDRInput");
+    m_healthTimer.stop();
+    m_restartTimer.stop();
 
     // A queued finished() signal can still carry a lambda that refers to this
     // object: a configuration reload deletes the source while the worker exits.
@@ -121,7 +190,7 @@ RTLSDRInput::~RTLSDRInput()
     // raw-control failures also poison the handle: do not call rtlsdr_close() on it.
     const bool deviceLost = m_deviceNeedsReopen
         || (m_rtlSDRThread && (m_rtlSDRThread->errorExit()
-                              || m_rtlSDRThread->rawControlErrors() >= 10));
+                              || m_rtlSDRThread->rawControlErrors() >= 4));
 
     if (deviceLost)
     {
@@ -129,8 +198,10 @@ RTLSDRInput::~RTLSDRInput()
         // Calling rtlsdr_close() on that handle faults inside libusb_close()
         // (dump 3420: INVALID_POINTER_WRITE in libusb-1.0!libusb_close). Nothing
         // can reuse the handle once the source is destroyed, so let the OS
-        // reclaim it instead of closing it.
+        // reclaim it instead of closing it, but try to put the tuner into standby
+        // first so a still-powered dongle does not stay hot.
         qWarning("RTLSDRInput::~RTLSDRInput: device lost, abandoning the handle");
+        powerDownBeforeAbandon(m_dev);
         m_dev = nullptr;
     }
     else
@@ -335,19 +406,16 @@ bool RTLSDRInput::start()
             // close/reopen before streaming again.
             m_deviceNeedsReopen = true;
             m_devLostElapsed.start();
-            m_autoRestart = true; // resume streaming once the device is back
-
-            if (m_workerElapsed.isValid() && (m_workerElapsed.elapsed() > m_restartResetMs)) {
-                m_restartAttempts = 0; // streaming had settled before this glitch
-            }
+            // Do NOT start streaming again automatically after a USB error. A failed or
+            // hot dongle must stay stopped until the operator checks it and presses Run.
+            m_autoRestart = false;
+            m_restartAttempts = 0;
         }
         m_deviceAPI->stopDeviceEngine();
         if (m_guiMessageQueue) {
             m_guiMessageQueue->push(MsgStartStop::create(false));
         }
-        // The device usually comes back on the bus after a moment, so try to
-        // resume streaming instead of leaving the user to press Run each time.
-        scheduleRestart();
+        qWarning("RTLSDRInput: streaming stopped after a USB error; left stopped for operator check");
     });
     // connect deleteLater after the handler above so the handler runs first and
     // clears m_rtlSDRThread while the object is still alive
@@ -363,14 +431,15 @@ bool RTLSDRInput::start()
     }
     m_autoRestart = false;
 
+    // The worker's constructor already applied these settings on the control thread,
+    // before streaming started. Applying them again here queued a second full force
+    // apply (tuner re-init, retune, FIR upload, raw register reads) on top of the live
+    // bulk stream, which is when the control endpoint stalls (-9) began.
 	mutexLocker.unlock();
 
-	applySettings(m_settings, QList<QString>(), true);
-
-    // A device that has left the bus accepts startWork() and then fails every
-    // control transfer in the worker. Without this the engine reports "running"
-    // with no samples and the UI keeps offering a Run button that cannot work.
-    QTimer::singleShot(2500, this, &RTLSDRInput::checkDeviceResponsive);
+    // Watch the link for the whole run, not just once shortly after start, and stop the
+    // engine promptly if unrecovered control-transfer failures accumulate.
+    m_healthTimer.start(1000);
 
 	return true;
 }
@@ -459,11 +528,12 @@ void RTLSDRInput::checkDeviceResponsive()
             return;
         }
         const int rawErrors = m_rtlSDRThread->rawControlErrors();
-        if (m_rtlSDRThread->ioErrorCount() < 2 && rawErrors < 10) {
+        if (m_rtlSDRThread->ioErrorCount() < 2 && rawErrors < 4) {
             return;
         }
 
         errors = qMax(m_rtlSDRThread->ioErrorCount(), rawErrors);
+        m_healthTimer.stop();
         m_rtlSDRThread->stopWork();
         m_rtlSDRThread = nullptr;
         ++m_workerGeneration; // ignore the finished() signal from this stop
@@ -511,6 +581,7 @@ void RTLSDRInput::closeDevice()
         else
         {
             qWarning("RTLSDRInput::closeDevice: handle from lost device, abandoning it instead of closing");
+            powerDownBeforeAbandon(m_dev);
         }
 
         m_dev = nullptr;
@@ -530,6 +601,8 @@ void RTLSDRInput::stop()
     // A user stop wins over a pending automatic restart: the timer may still
     // fire once, but restartAfterError() sees no auto-restart request.
     m_autoRestart = false;
+    m_healthTimer.stop();
+    m_restartTimer.stop();
 
     qDebug("RTLSDRInput::stop");
 
@@ -537,7 +610,7 @@ void RTLSDRInput::stop()
 	{
         // The read ended on a USB error before the queued finished() handler ran:
         // record it here, synchronously, so teardown does not close a dead handle.
-        if (m_rtlSDRThread->errorExit() || m_rtlSDRThread->rawControlErrors() >= 10) {
+        if (m_rtlSDRThread->errorExit() || m_rtlSDRThread->rawControlErrors() >= 4) {
             m_deviceNeedsReopen = true;
             m_devLostElapsed.start();
         }
