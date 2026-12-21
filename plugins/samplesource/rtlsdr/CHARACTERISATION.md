@@ -810,3 +810,124 @@ FM broadcast and ADS-B 1090 MHz, driven through the WebAPI while recording devic
 - Audio Scope display lag growing over time is in the upstream Demod Analyzer Audio Scope
   processor (reported as f4exb/sdrangel#3384); reloading Demod Analyzer clears it temporarily.
   It is not an RTL-SDR device timing issue.
+
+## 16. LNA step miscalibration and SAGC loop consequence (2026-12-20)
+
+Measured on the same R820T unit at 1090 MHz with the ADS-B channel, live antenna, ADS-B RSSI
+(`aircraftState.rssi`, 10-frame per-aircraft preamble-ones power), raw device `windowRms` and
+`windowPeak` from the WebAPI, and direct stage-register A/B tests.
+
+### 16.1 Measured stage steps versus the nominal tables
+
+Three-cycle alternating A/B tests with every other stage held fixed (seconds per side, HTTP
+polls at 10 Hz device / 2 Hz channel; all register readbacks matched):
+
+| Stage change | Nominal table | Raw `windowRms` actual (3 cycles) | RSSI paired median (3 cycles) |
+|---|---:|---:|---:|
+| LNA 8 -> 9 (MIX 8, VGA word 2000) | +3.10 dB | +1.20, +1.12, +0.90 (mean +1.07 dB) | -0.04, +0.08, +1.36 (fading-noisy) |
+| MIX 7 -> 8 (LNA 9, VGA word 2000) | +1.70 dB | +1.09, +2.20, +1.32 (mean +1.54 dB) | +1.44, +1.55, +1.72 |
+| VGA word 1500 -> 2100 (LNA 9, MIX 8) | +4.30 dB | +3.22, +3.74, +4.49 (mean +3.82 dB) | +3.56, +3.47, +4.80 |
+
+The composite manual-gain step 58.23 -> 64.26 dB (LNA 8->9, MIX 7->8, word 1941->2100;
+nominal +6.03 dB) changed raw `windowRms` by only +3.7, +3.4, +3.2, +3.2 dB across four
+cycles, and paired same-aircraft RSSI by median +4.37 dB (mean +3.86 dB, n=21 with >=5 new
+frames each side). The dominant discrepancy is the LNA 8->9 step (~1.1 dB real versus 3.1 dB
+nominal); MIX and VGA were within roughly 10% of nominal. The nominal tables come from a
+single 2012 measurement at 928 MHz on one tuner; the Linux driver marks the same routine
+`FIXME: requires more testing`, and independent Airspy R2 / RTL-SDR R820T2 measurements report
+frequency-dependent LNA steps and factory gain values that do not match measured gain.
+
+### 16.2 SAGC clip-guard backoff at the LNA boundary
+
+The ADS-B clip guard's 2 dB nominal backoff crossed `LNA 9 -> 8` with `VGA word 1987 -> 2126`
+(nominal total 63.37 -> 61.37 dB). Measured directly in three A/B cycles with those exact
+hardware states: raw `windowRms` low-minus-high = +0.82, -0.29, -0.71 dB (mean **-0.06 dB**),
+and RSSI median low-minus-high = -0.44, -0.31, -1.06 dB. The small real LNA step and the VGA
+compensation nearly cancelled, so the commanded 2 dB guard backoff produced essentially no
+real reduction.
+
+In a 90 s closed-loop ADS-B capture the clip guard made 11 nominal ~2 dB drops (median
+interval 5 s, gain reference range 55.85..63.37 dB, peak near -4.0 dBFS mean, clip 0%). Some
+drops crossed LNA 9->8 and had no reliable real effect, which sustains the repeated backoff
+cycle. RSSI population statistics in that capture: cross-sectional standard deviation was
+5.60 dB mean and effectively independent of reference gain (slope -0.063 dB/dB, correlation
+-0.21); mean RSSI correlated only weakly with gain (best 0.62 at ~1 s lag, slope 0.46 dB/dB).
+Use paired same-aircraft RSSI for antenna/gain comparisons; cross-sectional RSSI mean/std is
+dominated by aircraft geometry, fading and decode-threshold selection.
+
+### 16.3 Fix: LNA-first stage-ordered gain ladder, nominal readout labelled honestly
+
+There is no hidden calibration file, editor or dialog, and the full 0..99.6 dB three-stage
+range is retained. Both the manual Gain slider/WebAPI `gain` and SAGC use a stage-ordered
+ladder chosen for best noise figure: ascending total gain fills the earliest low-noise stage
+first (LNA index 0..15), then MIX (0..14), then the VGA pin word (0..50 dB) as the fine
+remainder; descending reverses that order (VGA reduces first, then MIX, then LNA). Above the
+LNA+MIX reference sum (49.6 dB) the front end is at maximum, so normal ADS-B/FM SAGC movement
+and clip-guard backoffs are entirely in the continuous VGA pin word and do not cross a
+discrete LNA/MIX boundary. Switching SAGC on still seeds from the exact current stages
+(no jump); switching it off freezes the last applied stages as the manual setting.
+
+The Wide panel row is labelled **Nominal gain** and the README explains that the R820T
+LNA/MIX reference tables are nominal single-point values, not per-device/per-frequency
+calibration. The raw device report continues to expose the live registers and word; WebAPI
+and RSSI remain available for independent verification. `swAgcStart` also reads the live
+R82xx LNA/MIX indices from the chip instead of using caches that can predate stage writes in
+the same settings apply, so starting a device with SAGC already enabled in a preset seeds
+from the actual stages.
+
+### 16.4 Stage-ordered ladder verification (2026-12-20)
+
+- **Manual ladder sweep (WebAPI `gain`, SAGC off):** at the low end LNA carries almost all
+  of the gain while MIX/VGA supply only the remainder; at `gain=100` (20.08 dB reference)
+  the live stages were LNA 8 (19.2 dB) / MIX 1 (0.5 dB) / VGA 0.36 dB; at `gain=250`
+  (50.2 dB) LNA 15 / MIX 14 / VGA 0.6 dB; at `gain=300` (60.24 dB) LNA 15 / MIX 14 /
+  VGA 10.6 dB; at `gain=496` (99.6 dB) LNA 15 / MIX 14 / VGA 50 dB. Small MIX/VGA remainder
+  shifts occur at discrete LNA steps, but LNA is always filled as high as the target allows
+  before MIX and then VGA.
+- **Full-range down test:** profile 0 with target -60 dBFS drove from the normal operating
+  stages down through VGA, MIX and LNA to LNA index 0, MIX index 0 and IF_AGC word -8192
+  (reference total 0.0 dB; capture covered LNA 15..0 and MIX 14..0).
+- **Full-range up test:** with the device at minimum, profile 5 (clip guard, target -12)
+  climbed back through LNA 0->15, MIX 0->14 and VGA -5484..+1373 within the 35 s capture;
+  `windowRms` rose from -56.3 dBFS to -33.5 dBFS and clip stayed 0%. At the live operating
+  point it settled on LNA 15 / MIX 14 with the peak guard moving only the VGA word; subsequent
+  normal ADS-B operation showed LNA 15 / MIX 14 fixed and clip 0%.
+- The VGA curve measured earlier in this document had a ~11% low bias at 1090 MHz
+  (nominal 4.30 dB step measured 3.82 dB raw RMS), so a 2 dB reference backoff delivers
+  roughly 1.7-1.8 dB real attenuation in this continuous path. Because the LNA-first ladder
+  keeps LNA/MIX at maximum for normal ADS-B operating gains, small clip-guard backoffs stay
+  in the VGA and are not cancelled at an LNA/MIX boundary.
+
+### 16.5 ADS-B decoder comparison of fixed-gain stage distributions (2026-12-20)
+
+SAGC was switched off and all five distributions were equalized to the **same measured ADC
+output level: window RMS -35.0 dBFS** (cycle means -35.02..-34.74 dBFS) because the nominal
+stage tables are not calibrated. Each distribution was sampled for 15 s in three interleaved
+Latin-square cycles (45 s each, live ADS-B 1090 MHz, same antenna and traffic), recording the
+cumulative `ADSBDemodReport.demodStats` deltas. ADC `windowPeak` and clipping were also
+recorded. Results (mean over the three cycles):
+
+| Distribution (LNA/MIX indices; VGA auto) | ADS-B frames/s | Mode-S frames/s | Total frames/s | Correlator matches/s | Frames / match % | CRC fails / match % | Peak max dBFS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **A: LNA first (15/14; VGA low)** | **60.68** | **64.26** | **124.94** | **1461.54** | 8.58 | 1.88 | -1.73 |
+| B: balanced (8/8; VGA mid) | 52.23 | 55.44 | 107.68 | 1266.88 | 8.48 | 2.05 | -0.33 |
+| C: VGA-heavy (6/6; VGA high) | 44.77 | 47.11 | 91.88 | 1045.40 | 8.78 | 2.00 | -2.07 |
+| D: LNA high / MIX low (15/4) | 47.90 | 60.20 | 108.10 | 1360.59 | 7.94 | 1.89 | +0.10 |
+| E: LNA low / MIX high (6/14) | 43.00 | 56.62 | 99.63 | 1190.02 | 8.36 | 2.04 | -2.17 |
+
+- **A (LNA first) produced the highest ADS-B frame rate in every cycle**, the highest total
+  decoded frame rate (+16% over B, +15% over D, +26% over E, +36% over C) and the highest
+  correlator/preamble detection rate. It also had no clipping and the lowest peak stress
+  among the high-rate distributions.
+- D (LNA high, MIX low) also had high correlator detection but its frame/match ratio fell to
+  7.94% with peaks at +0.10 dBFS, so it yielded fewer frames than A; C (VGA-heavy) gave the
+  worst frame rate despite the best per-match ratio, showing that front-end gain/noise
+  figure dominates decode rate at fixed output level; E (low LNA, high MIX) was second
+  worst.
+- Therefore the LNA-first, then MIX, then VGA order was adopted for the manual and SAGC
+  ladder. Raw results: `adsb_gain_dist_results.csv` in the session temp folder.
+
+Raw A/B data from this run: `sagc_rssi_stageab_seg.csv`, `sagc_rssi_stageab_ch.csv`,
+`sagc_rssi_boundary_seg.csv`, `sagc_rssi_boundary_ch.csv`, `sagc_rssi_baseline3_dev.csv`,
+`sagc_rssi_baseline3_ch.csv`, `sagc_rssi_ab1_dev.csv`, `sagc_rssi_ab1_ch.csv` in the session
+temp folder (`C:\Users\donal\AppData\Local\Temp\opencode`).

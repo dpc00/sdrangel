@@ -94,8 +94,9 @@ static const SwAgcProfile kSwAgcProfiles[] = {
     // match that level with the target set to -11.7 dBFS.
     {50.0f,   400.0f,  500.0f,  0.05f, 0.8f, 0.7f},
     // ADS-B clip guard: ignores the RMS target (pulse RMS is low even for strong aircraft);
-    // backs off 2 dB on clipping/near-full-scale peaks and otherwise holds gain, with only a
-    // slow +0.5 dB step after about 10 s clean.
+    // backs off 2 dB on clipping or a step peak at/above -3 dBFS, holds off briefly for the
+    // write to settle, and otherwise rises at up to 2.5 dB/s while the recent peak is below
+    // -4.5 dBFS.
     {50.0f,   200.0f,  400.0f,  0.0f,  2.0f, 2.0f}
 };
 static const int kSwAgcProfileCount = (int) (sizeof(kSwAgcProfiles) / sizeof(kSwAgcProfiles[0]));
@@ -2158,8 +2159,17 @@ bool RTLSDRThread::swAgcStart()
         return true;
     }
 
-    const int lnaCur = qBound(0, m_reg05.load() >= 0 ? (m_reg05.load() & 0x0f) : (m_settings.m_lnaGain & 0x0f), 15);
-    const int mixCur = qBound(0, m_reg07.load() >= 0 ? (m_reg07.load() & 0x0f) : (m_settings.m_mixGain & 0x0f), 14);
+    int lnaCur = qBound(0, m_reg05.load() >= 0 ? (m_reg05.load() & 0x0f) : (m_settings.m_lnaGain & 0x0f), 15);
+    int mixCur = qBound(0, m_reg07.load() >= 0 ? (m_reg07.load() & 0x0f) : (m_settings.m_mixGain & 0x0f), 14);
+    // Read the chip's live indices rather than relying on caches that may predate the stage
+    // writes earlier in the same applySettings() (initial device start with SAGC already on).
+    {
+        uint8_t block[16];
+        if (r82xxReadBlock(m_dev, block)) {
+            lnaCur = qBound(0, block[0x05] & 0x0f, 15);
+            mixCur = qBound(0, block[0x07] & 0x0f, 14);
+        }
+    }
     int wordCur = m_pinWordActual.load();
     if (wordCur < kR82xxIfAgcRawMin || wordCur > kR82xxIfAgcRawMax) {
         wordCur = r82xxClampIfAgcRaw(m_swAgcValue.load());
@@ -2220,10 +2230,12 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     const SwAgcProfile &prof = swAgcProfileFor(profileIdx);
     const bool adsbClipGuard = (profileIdx == RTLSDRSettings::SWAGC_PROFILE_ADSB);
 
-    // Gain-domain SAGC on a linear-dB ladder: the shared percentage position maps to a
-    // constant dB-per-percent total gain. Front-end LNA/MIX steps are selected only near
-    // half of the target gain, and the VGA supplies the exact remainder so every step is
-    // linear in dB.
+    // Stage-ordered SAGC allocation for best noise figure: the same ladder used by the
+    // manual Gain slider fills LNA first, then MIX, then VGA. At normal operating gain
+    // (above LNA+MIX full scale, 49.6 dB reference) LNA and MIX stay at maximum, so small
+    // AGC moves and ADS-B clip backoffs act entirely in the continuous VGA pin word and do
+    // not cross a discrete LNA/MIX boundary. At lower gain the stages step in LNA-then-MIX
+    // order with VGA supplying the fine remainder.
     auto totalDbAtPct = [](float p) -> float {
         return rtlSdrAgcLadderGainDb(p);
     };
@@ -2255,14 +2267,12 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         }
         newGainDb = qBound(0.0f, currentGainDb + deltaTotalDb, kRtlSdrAgcMaxDb);
     }
-    m_swAgcGainDb.store(newGainDb);
 
-    // Map the floating-point dB target directly to the stages: no integer word or
-    // percentage quantization in the output state, only the final hardware write is quantized.
-    const RtlSdrGainStep step = rtlSdrGainStepForDb(newGainDb, m_swAgcLnaApplied.load(), m_swAgcMixApplied.load());
+    const RtlSdrGainStep step = rtlSdrGainStepForDb(newGainDb);
     const int lna = step.lna;
     const int mix = step.mix;
     int vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
+    m_swAgcGainDb.store(newGainDb);
 
     m_swAgcLnaTarget.store(lna);
     m_swAgcMixTarget.store(mix);

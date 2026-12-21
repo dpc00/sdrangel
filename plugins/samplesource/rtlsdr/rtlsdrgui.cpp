@@ -72,8 +72,9 @@
 #include "rtlsdrvgain.h"
 #include "rtlsdrgaincurve.h"
 
-// Gain of each index, in dB: the active per-device LNA/MIX tables (built-in reference or
-// reference gain curve) and the VGA code table. Index 6 is a number of decibels, not a notch.
+// Reference gain of each index, in dB: nominal LNA/MIX tables and the VGA code table.
+// Index 6 is a number of decibels, not a notch. Actual stage gain varies with unit and
+// frequency; these values are for the reference readouts, not per-device calibration.
 static inline float s_lnaGainDb(int i) { return rtlsdrLnaGainDb(i); }
 static inline float s_mixGainDb(int i) { return rtlsdrMixGainDb(i); }
 static const float s_vgaGainDb[16] = {
@@ -890,10 +891,10 @@ void RTLSDRGui::displayGains()
 {
     if (m_agcGainLadder)
     {
-        // R820T/R828D: LNA/MIX/VGA move in parallel by percentage of each control range.
-        // Read the stages the chip is actually using - including the LNA/MIX indices an AGC
-        // has settled on - and place the slider at their common percentage. Reading VGA alone
-        // loses the front-end stages when an AGC owns them.
+        // R820T/R828D: the manual gain ladder moves LNA/MIX/VGA in parallel by percentage of
+        // each control range. Read the stages the chip is actually using - including the
+        // LNA/MIX indices an AGC or SAGC start left in place - and place the slider at their
+        // common reference percentage. Reading VGA alone loses the front-end stages.
         int lna = m_settings.m_lnaGain & 0x0f;
         int mix = m_settings.m_mixGain & 0x0f;
         if (m_sampleSource) {
@@ -1137,7 +1138,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
 
     int gain = 0, lna = 0, mix = 0, vgaWord = 0;
     if (m_settings.m_swAgc) {
-        displayGains(); // SAGC owns all three stages
+        displayGains(); // SAGC owns the VGA pin; manual LNA/MIX edits are ignored while on
         return;
     }
     if (pos < 0 || pos >= kRtlSdrAgcLadderSize) return;
@@ -1665,14 +1666,14 @@ void RTLSDRGui::setupRegisterPanel()
     rfRowLayout->addStretch(1);
     m_cSwAgc = new QCheckBox(rfRow);
     m_cSwAgc->setChecked(m_settings.m_swAgc);
-    m_cSwAgc->setToolTip(tr("SAGC switch. ON feeds the SAGC floating-point gain output to the LNA/MIX/VGA ladder; OFF returns control to the manual sliders."));
+    m_cSwAgc->setToolTip(tr("SAGC switch. ON follows the stage-ordered ladder (LNA first, then MIX, then VGA) for best noise figure, driving the R820T VGA pin word for fine control; hardware AGC stages are left to the tuner. OFF freezes the last applied stages as the manual setting."));
     rfRowLayout->addWidget(m_cSwAgc);
     rfRowLayout->addWidget(new QLabel(tr("SAGC"), rfRow));
     m_rbSwAgc = new QLabel(QStringLiteral("--"), rfRow);
     m_rbSwAgc->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
     m_rbSwAgc->setFixedWidth(104);
     m_rbSwAgc->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_rbSwAgc->setToolTip(tr("SAGC floating-point gain output in dB. The VGA row shows the stage gain and percentage driven through the spline-linearized ladder."));
+    m_rbSwAgc->setToolTip(tr("SAGC floating-point reference gain output in dB. The VGA row shows the pin-word gain and percentage from the reference VGA curve."));
     rfRowLayout->addWidget(m_rbSwAgc);
     rfRowLayout->addStretch(1);
     // The combined LNA+MIX hardware AGC checkbox is removed: the separate LNA and MIX AGC
@@ -1797,7 +1798,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboSwAgcProfile->addItem(tr("DAGC match"));
     m_comboSwAgcProfile->addItem(tr("ADS-B clip guard"));
     m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
-    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and regulates peak headroom: it starts at the current gain (no gain jump), drops the gain by 2 dB whenever a sample clips or a 20 ms step peak reaches -3 dBFS, and otherwise smoothly raises the gain only while the recent peak is below -4.5 dBFS (up to 2.5 dB/s), holding when the recent peak is at or above it. The recent peak has slow decay, so the gain settles at the headroom-appropriate level without bouncing. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
+    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and regulates peak headroom: it starts at the current gain (no gain jump), drops the VGA word by the equivalent of 2 dB reference whenever a sample clips or a 20 ms step peak reaches -3 dBFS, holds off briefly for the write to settle, and otherwise smoothly raises the gain only while the recent peak is below -4.5 dBFS (up to 2.5 dB/s). Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
     feGrid->addWidget(m_comboSwAgcProfile, 2, 1, 1, 2);
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_swAgcProfile = idx;
@@ -2131,11 +2132,11 @@ void RTLSDRGui::setupRegisterPanel()
         sendSettings(200);
     });
 
-    // How the three gain stages are currently controlled. The old summed "total gain"
-    // readout was misleading because the stage dB tables are relative/anchored differently
-    // and VGA can be owned by SAGC; show the actual control relationship instead.
+    // Reference sum of the live stage gains from the nominal tables. It is labelled nominal
+    // because the LNA/MIX tables are not calibrated per device/frequency; actual gain can
+    // differ by several dB, especially across LNA steps.
     bucket = nullptr;
-    name(tr("Total gain"));
+    name(tr("Nominal gain"));
     {
         QWidget *totalRow = new QWidget(box);
         QHBoxLayout *totalLayout = new QHBoxLayout(totalRow);
@@ -2194,7 +2195,7 @@ void RTLSDRGui::setupRegisterPanel()
     }
     if (m_rbTotal) {
         m_rbTotal->setText(QStringLiteral("--"));
-        m_rbTotal->setToolTip(tr("Sum of the live LNA + MIX + active VGA stage gains in dB from the reference tables. In VGA code mode it uses the VGA code table; in VGA pin mode it uses the reference pin-word curve (the SAGC-driven word when SAGC is on). '~' marks a stage whose hardware AGC is on and whose internal gain is not readable from its register."));
+        m_rbTotal->setToolTip(tr("Nominal reference gain: sum of the live LNA + MIX + active VGA stage gains from the reference tables. The R820T LNA/MIX tables are single-point nominal values, not calibrated per device or frequency, so actual gain can differ by several dB. In VGA code mode it uses the VGA code table; in VGA pin mode it uses the reference pin-word curve (the SAGC-driven word when SAGC is on). '~' marks a stage whose hardware AGC is on and whose internal gain is not readable from its register."));
     }
 
     // The RTL2832U's own AAGC loop registers and state are API-only diagnostics: those loops
@@ -2378,11 +2379,10 @@ void RTLSDRGui::applyShowControls()
 
 
 // SAGC: the device thread measures sample RMS and clipping and produces a floating-point
-// gain output in dB. That gain drives the shared linear-dB ladder (LNA/MIX indices plus the
-// spline-linearized VGA stage); only the final hardware write is converted to the VGA word
-// that feeds the R820T VAGC pin. When the SAGC switch is on that output is routed to the
-// stages, and when off the manual sliders control them. This slot only displays the loop's
-// floating-point output and, while SAGC is on, the verified stage value driven into the pin;
+// reference gain output in dB. While active it follows the stage-ordered ladder (LNA first,
+// then MIX, then VGA), so normal AGC/backoff moves above 49.6 dB reference act in the
+// continuous VGA pin word with the front end at maximum. When off, the last applied stages
+// are frozen as the manual setting. This slot only displays the output and verified word;
 // it does not run the control loop.
 void RTLSDRGui::updateSwAgcReadback()
 {
