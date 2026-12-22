@@ -1170,8 +1170,10 @@ was not "too hot to touch" as it usually became over comparable runs; after anot
 full-tilt ADS-B run the user estimated by hand that it was at roughly 0.5-0.9 of its usual
 peak temperature and said it was better, having been quite uncomfortable before. Both are
 subjective touch reports from an observer who had earlier reported flu-like symptoms and
-flawed heat perception, so they are recorded as qualitative field notes only, pending the
-probe/IR-camera A/B test or a USB power-meter electrical-load comparison.
+flawed heat perception. The user then reported that the device was hot and suspected the
+flu had decreased their sensitivity to heat, so the hand estimate is unreliable in either
+direction. They are recorded as qualitative field notes only (stop and unplug if hot),
+pending the probe/IR-camera A/B test or a USB power-meter electrical-load comparison.
 
 A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is

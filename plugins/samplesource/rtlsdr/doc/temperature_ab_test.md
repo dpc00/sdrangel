@@ -25,11 +25,14 @@ Subsequent field report after the teardown crash fixes: the user reported the
 device was **not "too hot to touch"** as it usually became during comparable runs. After a
 later full-tilt ADS-B run, the user did a hand-temperature check and estimated the enclosure
 at roughly **0.5-0.9 of its usual peak temperature**, adding that it felt better and had been
-quite uncomfortable before. These are subjective touch reports from the same observer who
-earlier reported flu-like symptoms and said their heat perception was flawed. They are
-recorded as qualitative field notes, not measured evidence, and do not replace the
+quite uncomfortable before. Follow-up caveat: the user then reported that the device was hot
+and suspected that the flu had decreased their sensitivity to heat. These are subjective
+touch reports from the same observer who earlier reported flu-like symptoms and said their
+heat perception was flawed; the later "hot" report also means the hand estimate cannot be
+used in either direction to conclude a thermal improvement. They are recorded as
+unreliable qualitative field notes, not measured evidence, and do not replace the
 probe/IR-camera A/B measurement (or a USB power-meter electrical-load comparison) with a
-logged ambient/operating point.
+logged ambient/operating point. Stop and unplug if the device feels hot.
 
 Previous behaviour for comparison: before the fixes, the log showed bursts of
 `rtlsdr_demod_write_reg failed with -9` (187 in one run), async bulk status 4/5, a
@@ -73,7 +76,7 @@ pre-fix build under identical RF, gain, ambient and USB conditions.
 
 | Date | Build (hashes) | Duration | Ambient | Start temp | 5 min | 15 min | 30 min | Max temp | Log errors | Frames/s | Notes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | first touch observation invalidated (observer reported flu-like symptoms / flawed heat perception); later report after teardown fix: not "too hot to touch"; later full-tilt hand estimate ~0.5-0.9 of usual peak, felt better than the earlier uncomfortable runs (subjective only); objective probe still needed |
+| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | first touch observation invalidated (observer reported flu-like symptoms / flawed heat perception); later report after teardown fix: not "too hot to touch"; later full-tilt hand estimate ~0.5-0.9 of usual peak, felt better than the earlier uncomfortable runs, but then user reported it was hot and suspected flu reduced heat sensitivity (hand reports unreliable both ways); objective probe still needed |
 | | | | | | | | | | | | |
 
 ## Notes to keep
