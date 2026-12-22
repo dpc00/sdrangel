@@ -114,9 +114,9 @@ integer range 0..9960). For each position `targetDb`:
 
 Stage readbacks use the same 0..100% of stage-max gain scale; LNA/MIX snap to their nearest
 discrete index and the VGA absorbs the remainder through the inverse spline so total gain
-advances linearly in dB. The raw LNA/MIX/VGA sliders were removed from the wide panel to reduce
-clutter; the compact stage rows show only label, AGC checkbox and readback, while the main Gain
-slider and WebAPI fields remain for manual trim/override. The WebAPI `gain` field keeps its stock `0..496`
+advances linearly in dB. The raw LNA/MIX/VGA controls are compact rotary knobs on single-line
+stage rows (label, knob, AGC checkbox where applicable, readback); the main Gain slider and
+WebAPI fields remain for combined trim/override. The WebAPI `gain` field keeps its stock `0..496`
 (0.0..49.6 dB, 0.1 dB steps) scale and maps linearly to the 0.00..99.60 dB slider range; the GUI
 slider itself steps in 0.01 dB via the explicit LNA/MIX/VGA settings. Measured linearity
 (2026-12-19) is in section 14.
@@ -164,8 +164,8 @@ settled by an AGC as well as manual values `[code]`.
   tens of counts; the earlier tight per-tick test timed out on a noisy 96.1 MHz station. The
   deduced dB and range percentage replace the stale register index on the AGC stage row and
   make Total gain exact (no `~`).
-  The LNA/MIX/VGA rows show index, dB and percentage of each stage's range (readbacks only;
-  the three raw stage sliders were removed).
+  The compact LNA/MIX/VGA rows show a rotary knob, index, dB and percentage of each stage's
+  range.
 - **SW AGC target**: stored and adjustable internally in 0.1 dB steps (-60.0..0.0 dBFS); the WebAPI
   integer `swAgcTarget` field remains whole dB for compatibility (value is rounded when read).
 - **SAGC loop constants** (`SwAgcProfile`, control period ~20 ms): FM broadcast
@@ -557,8 +557,8 @@ dBFS`); the slower profile constants above removed the cycle `[measured]`.
    target dB, LNA/MIX take the nearest index to the same percentage of their own max gain and
    the VGA takes the exact inverse-spline dB remainder, so total gain is linear in dB and all
    three stage percentages stay aligned.
-2. **VGA is part of the main Gain slider** in manual mode. The compact stage rows show
-   index/word, dB and percentage (readbacks only; raw stage sliders were removed).
+2. **VGA is part of the main Gain slider** in manual mode. The compact stage rows show a
+   rotary knob, index/word, dB and percentage.
 3. **SAGC** outputs a floating-point dB gain mapped directly onto the same linear-dB ladder for
    LNA, MIX and VGA at once, except that a stage whose hardware LNA AGC or MIX AGC checkbox is
    on is left to that AGC. SAGC off freezes the last stage values into the manual settings.
@@ -718,7 +718,8 @@ findings in 13.3 and UI fixes in 13.4 still apply.
   LNA index is the nearest of 0..15 to `target/99.6 x 33.5 dB`, MIX index nearest of 0..14 to
   `target/99.6 x 16.1 dB`, and the VGA pin word is the inverse-spline word for the exact
   remainder `target - LNA - MIX` dB. Stage readbacks use percent of each stage's max gain
-  (raw stage sliders were later removed from the panel); main Gain/SAGC readouts use 2-decimal dB.
+  (the raw stage controls are now rotary knobs on single-line rows); main Gain/SAGC readouts
+  use 2-decimal dB.
 - **SAGC output:** floating-point total gain in `m_swAgcGainDb` (dB); no 14-bit word or integer
   percentage state. Each ~20 ms step maps the float dB target straight to the stages (only the
   final hardware stage write is quantized). RMS profiles use the existing slow time constants
@@ -1161,8 +1162,9 @@ The earlier SDRangel-side teardown changes remain in place:
   `shutdownControl()`; queued control lambdas/timers refuse to run when stopping.
 
 Verification of the installed pair at that stage (`rtlsdr.dll` `7336E1F9...`,
-`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `902B7C8C...` carries the
-hold-only ADS-B clip guard, main-slider SAGC override and compact stage rows, verified separately):
+`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `4741CD82...` carries the
+hold-only ADS-B clip guard, main-slider SAGC override and compact rotary-knob stage rows,
+verified separately):
 - SDRangel at 1090 MHz / 2.4 MS/s decoded ADS-B immediately: 620 ADS-B / 876 Mode-S
   frames in ~12 s, and repeated stop/start cycles left the process alive with no new crash
   dump and ADS-B frames still decoding (one rapid back-to-back start did not reach running
@@ -1203,7 +1205,7 @@ A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
 available, run a same-placement, same-ambient A/B comparison between the pre-fix pair
 (`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the final fixed pair
-(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `902B7C8C3C2D...`) at the same ADS-B
+(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `4741CD82F103...`) at the same ADS-B
 configuration, logging enclosure/ambient temperature and `-9`/async errors every 30 s, with
 a safety stop and full cool-down between runs. No build should be deliberately driven to a
 heat-up; the protocol and results table are in that file.
