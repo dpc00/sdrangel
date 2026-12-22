@@ -1368,3 +1368,13 @@ around 75% (roughly LNA 9..11 / MIX 9..10) rather than a statistically unique ex
 percentage. The 50-60% and 82.5-90% regions were lower in the earlier pass. The live
 setting was restored to Auto (original LNA-first default) after the run; no exact
 fraction is being declared certain.
+
+A later strong-traffic run repeated a full 25-92.5% sweep and then four interleaved
+high-traffic cycles over the 55-90% finalists (ADS-B frames/s, mean of the four
+cycles): 90% = 29.5, 70% = 28.6, 55% = 27.5, 77.5% = 27.5, 75% = 26.4. The 90% and
+70% splits were statistically indistinguishable from each other; 75% was not a
+unique optimum. The full sweep at strong signal showed low fractions (25-40%) were
+clearly worse, while the 55-90% region was comparatively flat. Traffic-dependent
+variation still dominates small differences; the defensible summary is a broad
+moderate-to-high front-end sweet region (roughly 70-90%), not a single exact
+percentage.
