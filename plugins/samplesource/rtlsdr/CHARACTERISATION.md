@@ -181,7 +181,14 @@ settled by an AGC as well as manual values `[code]`.
   gain for the session with no upward release). This replaced the earlier headroom-tracking
   version after fixed-VGA testing showed no decode benefit from raising gain toward the
   clipping edge; earlier max-hold/6 s-recovery, 10 s-probe and smooth-rise variants are
-  historical.
+  historical. Restart/reseed tests (2026-12-21): SAGC off/on alone kept the same VGA word
+  (83 -> 83); re-selecting profile 5 kept the word (0 -> 0); Stop/Start reset it to the low
+  start (83 -> 0, not upward); switching to profile 4 at target -36 raised the word
+  1164 -> 1650..1710 with peaks reaching -0.1 dBFS, then returning to profile 5 backed off
+  and held 1006. A controlled reseed works: SAGC off, set fixed VGA word 1800 (peak -0.9
+  dBFS), then SAGC on/profile 5 -> immediately backed off to 1164 and held it flat (no
+  rebound). Manual VGA/gain reseed followed by SAGC on is therefore the reliable way to
+  restart the latched gain upward; a value already below the guard is held unchanged.
 - **`agcMode` enum**: code values are `0` off, `1` Software AGC, `2` Software AGC + 50 % VGA
   centring, `3` auto sweep, `4` ADS-B slow VGA, `5` Software AGC pin-only (the GUI SAGC toggle
   writes `5`).
