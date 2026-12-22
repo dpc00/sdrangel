@@ -1085,6 +1085,51 @@ it supports keeping manual LNA-first as the default while keeping AGCs available
   running at its high-rate setting and increase current draw/heat. The fixed DLL restores
   8 kHz on both lock success and failure; the deployed working build is locked and decoding.
 
+### 18.4 PLL configuration research (2026-12-22)
+
+The R820T PLL is a fractional-N sigma-delta synthesizer with an integer divider and a
+VCO-to-mixer divider (`mix_div` 2..64). Relevant controllable fields are:
+
+- `R10` — `SEL_DIV` VCO-to-mixer divider, `REFDIV2`, crystal drive / reference divider fields.
+- `R12` — VCO current (bits 7:5; RTL-SDR Blog sets this to maximum for L-band lock/heat
+  stability, already inherited by this fork), dither disable bit 4, `PW_SDM` bit 3
+  (0 = fractional-N on, 1 = integer-N off), bits 2:0.
+- `R14` — integer divider (`Nint = 4*ni + si + 13`).
+- `R15`/`R16` — fractional sigma-delta modulator word.
+- `R1A[3:2]` — PLL autotune clock: 128 kHz / 32 kHz / 8 kHz. The driver uses 128 kHz during
+  acquisition and 8 kHz after lock; a failed-lock path must restore 8 kHz or the high-rate
+  autotune loop increases heat/current.
+
+Published community findings:
+
+- **Dithering (R12[4])**: it is the fractional-N sigma-delta dither control. With dithering
+  disabled the tuning resolution becomes coarse (~439.45 Hz steps on the R820T reference
+  configuration), and GNSS/phase work found frequency error roughly doubles when dithering is
+  disabled. Default dithering on is the right general-purpose setting; dither off is only a
+  niche coherent/timing experiment.
+- **VCO current** is the expert-recommended PLL change for L-band heat/lock instability:
+  RTL-SDR Blog's modified driver sets VCO current to maximum instead of starting low and
+  bumping on lock failure. Our fork already carries this behaviour.
+- **Spur prevention / detuning**: the old R820T driver had a "spur prevention" path that
+  deliberately detuned the VCO onto crystal harmonics, causing tuning errors up to tens of
+  kHz. This was widely reported as worse for general SDR use than the spurs it avoided; it is
+  not a good user-facing control.
+- **Lock reporting** is the useful PLL-level fix for applications; this fork already fixed
+  `r82xx_set_pll()` to report lock failure and restore the post-lock autotune clock.
+
+Recommendation: **do not expose user PLL tuning controls in the SDRangel UI**. The driver
+defaults (max VCO current, fractional-N dithering on, 128 kHz acquisition → 8 kHz post-lock,
+autotune/lock error handling) are the generally correct settings. The only reasonable optional
+exposure would be a read-only PLL-lock indication; a dithering on/off control belongs at most in
+an expert/WebAPI-only setting for coherent experiments, not in the normal panel. PLL spurs/tone
+complaints in general use are better addressed with clock shielding, filters and avoiding known
+spur-prone frequencies, as with any tuner.
+
+Sources: R820T register description (`R820TRegisters.pdf`, link above), osmocom-sdr "R820T
+spur prevention code" thread (2013), superkuh rtlsdr notes (PLL dithering, WFM clock spurs),
+Michele Bavaro "GNSS carrier phase, RTLSDR, and fractional PLLs" (2014), and RTL-SDR.com
+"Beta testing a modified RTL-SDR driver for L-band heat issues" (VCO current fix).
+
 ## 19. Control-transfer `-9` handling and the direct-sampling regression (2026-12-21)
 
 ### 19.1 What `-9` is and published recovery
