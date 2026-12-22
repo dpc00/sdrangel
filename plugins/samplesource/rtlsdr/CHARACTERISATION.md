@@ -165,24 +165,23 @@ settled by an AGC as well as manual values `[code]`.
   `0.7 dB`; NFM `80/350/650`, deadband `0.05`, max step `0.8`; AM broadcast `1000/600/1100`,
   deadband `0.10`, max step `0.7`; Ham SSB `100/300/700`, deadband `0.05`, max step `0.8`;
   DAGC match `50/400/500`, deadband `0.05`, max step `0.8`; ADS-B clip guard (index 5)
-  ignores the RMS target entirely: it starts at the current gain and regulates peak headroom. Any
-  ADC clipping, or a ~20 ms step peak >= -3.0 dBFS (worst peak and clipped count aggregated
-  across every block in the step), drops gain by 2 dB with an 8-step (~0.16 s) holdoff; actual
-  clipping is always acted on even in the holdoff. Otherwise gain rises smoothly only while the
-  worst recent peak (slow-decay tracker, ~1 dB/s) is below the -4.5 dBFS target, capped at
-  0.05 dB per 20 ms step (2.5 dB/s), and holds when the recent peak is at or above it. The
-  1.5 dB headroom target below the hard trigger makes the loop settle at the signal's needed
-  gain without a recovery-ramp sawtooth. Loop steps work directly on the floating-point dB
+  ignores the RMS target entirely: it starts at the current gain and regulates peak headroom by
+  latched back-off. Any ADC clipping, or a ~20 ms step peak >= -3.0 dBFS (worst peak and clipped
+  count aggregated across every block in the step), drops gain by 2 dB with an 8-step (~0.16 s)
+  holdoff; actual clipping is always acted on even in the holdoff. Otherwise the reduced gain is
+  kept for the rest of the session: there is no upward release/rebound when peaks fall.
+  Loop steps work directly on the floating-point dB
   gain through the linear-dB ladder (constant dB-per-percent slope), with no 14-bit or integer
   percentage state. The older 45/80 ms and 3.5 dB/step constants limit-cycled by about 15 dB
   because the write/measure path has ~100-150 ms of latency; a 0.5 dB deadband and 0.1% step
   also made tenths-of-a-dB target changes do nothing `[measured]`.
 - **ADS-B clip guard code**: the state machine is in `rtlsdrclipguard.h` so it can be tested
-  independently of USB hardware. It holds the headroom-tracking rule above (max-gain start,
-  2 dB backoff on clip/-3 dBFS peak, holdoff with clip override, smooth rise toward -4.5 dBFS
-  recent peak, hold at/above target). Earlier max-hold/6 s-recovery and 10 s-probe variants are
-  historical; the current version replaced them after live testing showed either pumping or
-  over-slow recovery.
+  independently of USB hardware. It now implements a latched hold-only rule (current-gain
+  start, 2 dB backoff on clip/-3 dBFS peak, holdoff with clip override, then hold the reduced
+  gain for the session with no upward release). This replaced the earlier headroom-tracking
+  version after fixed-VGA testing showed no decode benefit from raising gain toward the
+  clipping edge; earlier max-hold/6 s-recovery, 10 s-probe and smooth-rise variants are
+  historical.
 - **`agcMode` enum**: code values are `0` off, `1` Software AGC, `2` Software AGC + 50 % VGA
   centring, `3` auto sweep, `4` ADS-B slow VGA, `5` Software AGC pin-only (the GUI SAGC toggle
   writes `5`).
@@ -707,11 +706,14 @@ findings in 13.3 and UI fixes in 13.4 still apply.
   and 0.05 dB deadband.
 - **ADS-B clip guard (profile 5):** starts at the current gain (no gain jump). Any ADC clip or 20 ms step peak
   >= -3.0 dBFS drops gain 2 dB with an ~0.16 s holdoff (clipping always acts even in holdoff).
-  Otherwise gain rises smoothly only while the worst recent peak (slow decay ~1 dB/s) is below
-  -4.5 dBFS, max 2.5 dB/s, and holds when the recent peak is at or above -4.5 dBFS. The
-  1.5 dB margin below the hard trigger stops recovery-ramp sawtooth while keeping gain near the
-  headroom-appropriate level. Live ADS-B at 1090 MHz held steady with peaks fluctuating between
-  about -2.4 and -7.4 dBFS as local traffic/noise varied.
+  Once the peak is below the trigger, the reduced gain is held for the rest of the session
+  (latched hold, no upward release/rebound). Live ADS-B at 1090 MHz held the gain down after
+  any backoff with peaks staying below the guard. Fixed-VGA study (2026-12-21, LNA/MIX
+  fixed at 15/14, SAGC off, VGA words 0..2600): word 0 (peak -13.4 dBFS) decoded 17.0
+  ADS-B/s with CRC 30.3/s, as good as or better than near-clip words 1500..2600 (peak -2.3
+  to +0.1 dBFS, 9.9..17.3 ADS-B/s, CRC 38.5..46.3/s); RSSI rose with gain but correlation
+  stayed ~8.8..9.6, so pushing gain to the clipping edge gave no decoding benefit. This
+  motivated replacing the old smooth-rise release with the latched hold-only action.
 - **Measured linearity (live hardware readback, 1090 MHz, all AGCs off):**
   - Full range 0.00..99.50 dB in 0.50 dB steps (200 points): 200/200 register-matched; error
     mean -0.0002 dB, max |error| 0.0038 dB; step mean 0.5000 dB, min 0.4930, max 0.5055,
@@ -1139,8 +1141,9 @@ The earlier SDRangel-side teardown changes remain in place:
   before cancelling the async read; `run()`, `closeDevice()` and the finished handler call
   `shutdownControl()`; queued control lambdas/timers refuse to run when stopping.
 
-Verification of the installed pair (`rtlsdr.dll` `7336E1F9...`, `inputrtlsdr.dll`
-`A92CB325...`):
+Verification of the installed pair at that stage (`rtlsdr.dll` `7336E1F9...`,
+`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `F8BD6436...` carries the
+hold-only ADS-B clip guard, verified separately):
 - SDRangel at 1090 MHz / 2.4 MS/s decoded ADS-B immediately: 620 ADS-B / 876 Mode-S
   frames in ~12 s, and repeated stop/start cycles left the process alive with no new crash
   dump and ADS-B frames still decoding (one rapid back-to-back start did not reach running
@@ -1179,7 +1182,7 @@ A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
 available, run a same-placement, same-ambient A/B comparison between the pre-fix pair
 (`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the final fixed pair
-(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `A92CB325DE4D...`) at the same ADS-B
+(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `F8BD6436BED4...`) at the same ADS-B
 configuration, logging enclosure/ambient temperature and `-9`/async errors every 30 s, with
 a safety stop and full cool-down between runs. No build should be deliberately driven to a
 heat-up; the protocol and results table are in that file.

@@ -4,10 +4,10 @@ Date: 2026-12-21
 Hardware: Nooelec NESDR SMArt v5 (R820T, serial 09574439)
 Software: installed SDRangel in `C:\Program Files\SDRangel\bin`
 - Fixed build (final installed pair): `rtlsdr.dll` SHA-256 `7336E1F98CB3E17564BA4755E8FE6E8C14CE0AD032D2448FB7DCFCBEB7460179`,
-  `plugins\inputrtlsdr.dll` SHA-256 `A92CB325DE4D5A16BFE3D559504B3F5220236457A197FA9AB4345AAA32CF9927`.
+  `plugins\inputrtlsdr.dll` SHA-256 `F8BD6436BED44674C3AB87674379BC0F436F2EC9BE9AB4862BBB30F193486BA6`.
   The field observation started on the 10:10 pair (`rtlsdr.dll` `960212E094200AE223B2DCA69D9C20BAEA0F288AF5C082B5E6D35F2C9F5C6FFF`,
   `plugins\inputrtlsdr.dll` `7FB5D2F1D31A7675954C7BE1D6D353CEDE5CB5BF92088CE8257F9B56F22EBCFD`); the later
-  teardown/async-reap fixes changed inputrtlsdr to `A92CB325...` and rtlsdr to `7336E1F9...` without changing RF/gain code.
+  teardown/async-reap/clip-guard fixes changed inputrtlsdr to `F8BD6436...` and rtlsdr to `7336E1F9...` without changing RF/gain code.
 - Pre-fix comparison build: `rtlsdr.dll` SHA-256 `234933402CEAFF15040301D5CAF829DC30C1C1701DBF26676952A071AF9965C9`,
   `plugins\inputrtlsdr.dll` SHA-256 `B78996917444117B906275CBA98B725523D8A975104D50C3A6C5BC048385A248`.
 

@@ -95,8 +95,7 @@ static const SwAgcProfile kSwAgcProfiles[] = {
     {50.0f,   400.0f,  500.0f,  0.05f, 0.8f, 0.7f},
     // ADS-B clip guard: ignores the RMS target (pulse RMS is low even for strong aircraft);
     // backs off 2 dB on clipping or a step peak at/above -3 dBFS, holds off briefly for the
-    // write to settle, and otherwise rises at up to 2.5 dB/s while the recent peak is below
-    // -4.5 dBFS.
+    // write to settle, and keeps the reduced gain for the rest of the session (no rebound).
     {50.0f,   200.0f,  400.0f,  0.0f,  2.0f, 2.0f}
 };
 static const int kSwAgcProfileCount = (int) (sizeof(kSwAgcProfiles) / sizeof(kSwAgcProfiles[0]));
