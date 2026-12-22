@@ -112,6 +112,27 @@ integer range 0..9960). For each position `targetDb`:
 | MIX | index `0..14` (index 15 is 0.8 dB lower) | nearest index to `targetDb/99.6` of 16.1 dB |
 | VGA (pin mode) | word mapped through inverse reference spline | exact dB remainder `targetDb - LNA - MIX` (0..50 dB) |
 
+The table above is the **Equal percentage** plan, and is the default under **Auto** for the
+manual slider and all non-ADS-B SAGC profiles. The **Gain distribution** dropdown selects the
+allocation plan for both the manual ladder and SAGC:
+
+| Selection | Allocation |
+|---|---|
+| Auto (0) | LNA > MIX > VGA for ADS-B profile 5; Equal percentage for everything else |
+| Equal percentage (1) | each stage at the same percentage of its own maximum dB; VGA exact remainder |
+| Equal dB share (2) | water-fill equal dB to LNA/MIX/VGA, spilling past a capped stage |
+| Equal step index (3) | LNA and MIX at the same fraction of their discrete index range; VGA remainder |
+| Front-end cap 75/50/25 % (4–6) | balanced allocation with LNA/MIX capped at 75/50/25 % of their max; VGA absorbs remainder (front-end allowed past cap above VGA's 50 dB range) |
+| LNA > MIX > VGA (7) | fill LNA to max, then MIX, then VGA (max noise-figure priority / ADS-B Auto) |
+| LNA > VGA > MIX (8) | LNA first, VGA next, MIX last |
+| MIX > LNA > VGA (9) | MIX first, LNA next, VGA last |
+| MIX > VGA > LNA (10) | MIX first, VGA next, LNA last |
+| VGA > LNA > MIX (11) | VGA first, LNA next, MIX last |
+| VGA > MIX > LNA (12) | VGA first, MIX next, LNA last (max front-end headroom) |
+
+Total commanded gain stays the same across plans; only the LNA/MIX/VGA split changes. Hardware
+LNA/MIX AGC stages still override any stage they own. WebAPI key: `gainDistribution` (0..12).
+
 Stage readbacks use the same 0..100% of stage-max gain scale; LNA/MIX snap to their nearest
 discrete index and the VGA absorbs the remainder through the inverse spline so total gain
 advances linearly in dB. The raw LNA/MIX/VGA controls are compact rotary knobs on single-line
@@ -136,11 +157,17 @@ settled by an AGC as well as manual values `[code]`.
 - **VGA pin mode** (`vgaMode=true`): R820T `VGA_MODE=1`; the IF VGA gain is set by the
   `IF_AGC_MAN_VAL` word (manual `rtlAgc` or SAGC loop).
 - **SAGC on**: one software loop produces a **floating-point total gain in dB** (not a 14-bit
-  word or integer percentage), maps it directly onto the shared 0.01 dB linear-dB ladder, and moves
-  manual LNA, MIX and the VGA pin word together to hold the `swAgcTarget` RMS target (default
-  -10 dBFS; saved FM config uses -12 dBFS). If the LNA AGC or MIX AGC checkbox is on, that stage
-  is left to the tuner hardware AGC and SAGC moves only the stages that remain manual (VGA only
-  if both are on) `[code]`.
+  word or integer percentage), maps it onto the shared 0.01 dB linear-dB ladder using the
+  selected **Gain distribution** plan (Auto: equal percentage for normal profiles, LNA-first for
+  ADS-B), and moves manual LNA, MIX and the VGA pin word together to hold the `swAgcTarget` RMS
+  target (default -10 dBFS; saved FM config uses -12 dBFS). If the LNA AGC or MIX AGC checkbox is
+  on, that stage is left to the tuner hardware AGC and SAGC moves only the stages that remain
+  manual (VGA only if both are on) `[code]`. SAGC always double-checks the actual chip R05/R07
+  mode bits and manual indices: `swAgcApplyStages()` reads the register block on every stage
+  apply, SAGC requests a periodic verification every 10 control steps, and `applySettings()`
+  immediately reasserts SAGC's manual LNA/MIX targets whenever `lnaGainMode`/`mixGainMode`
+  changes. This prevents a hardware AGC handover from leaving stale low manual indices on the
+  chip until the gain slider is moved `[code, verified 2026-12-22]`.
 - **SAGC off**: the GUI toggle freezes the last stage values into the manual settings (`rtlAgc`
   word for VGA) `[code]`.
 - **Main Gain slider with SAGC on**: locked for the RMS-target profiles (SAGC owns the ladder
@@ -603,10 +630,16 @@ dBFS`); the slower profile constants above removed the cycle `[measured]`.
 ### 12.1 What each control actually controls
 
 - **Main Gain slider** is a **linear-dB control** covering 0.00..99.60 dB in **0.01 dB steps**
-  (integer range 0..9960). For each target dB, LNA (index 0..15) and MIX (index 0..14) take the
-  nearest entries to the same percentage of their own maximum gain (33.5 dB / 16.1 dB), and the
-  VGA pin word is linearized through the inverse reference spline to the exact dB remainder.
-  The stage readback percentages therefore stay aligned while total gain is linear in dB.
+  (integer range 0..9960). The split across LNA (index 0..15), MIX (index 0..14) and the VGA pin
+  word follows the selected **Gain distribution** plan. Default **Auto** uses equal percentage
+  for manual gain (nearest entries to the same percentage of each stage's own maximum, VGA exact
+  remainder) and LNA-first for ADS-B SAGC. The stage readback percentages therefore stay aligned
+  under Default/Auto while total gain is linear in dB.
+- **Gain distribution** dropdown (Wide view, WebAPI `gainDistribution` 0..12): Auto, Equal
+  percentage, Equal dB share, Equal step index, Front-end cap 75/50/25 %, and all six stage
+  priority orders (LNA>MIX>VGA, LNA>VGA>MIX, MIX>LNA>VGA, MIX>VGA>LNA, VGA>LNA>MIX, VGA>MIX>LNA).
+  It changes only the stage split for the same total gain; hardware AGC-owned stages stay under
+  tuner control. Front-end headroom vs weak-signal noise figure is selectable directly.
 - **VGA** is the R820T IF gain stage after the mixer. In pin mode its gain is set by the
   signed 14-bit `IF_AGC_MAN_VAL` word (`rtlAgc`): `-8192` is the bottom plateau (~0 dB),
   `+8191` is the top plateau (~50 dB on this unit). It is a digital control word, not a power

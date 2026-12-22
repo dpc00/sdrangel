@@ -339,10 +339,13 @@ private:
     std::atomic<int> m_swAgcMixApplied{-1};
     std::atomic<int> m_swAgcTargetTenths{-100}; // target in tenths of dBFS (-600..0)
     std::atomic<int> m_swAgcProfile{0};
+    std::atomic<int> m_gainDistribution{0};
     std::atomic<bool> m_swAgcGainOverridePending{false};
     std::atomic<float> m_swAgcGainOverrideDb{0.0f};
     std::atomic<int> m_swAgcApplied{0};
     std::atomic<bool> m_swAgcApplyPending{false};
+    std::atomic<bool> m_swAgcStageVerifyPending{false};
+    std::atomic<int> m_swAgcStageVerifyCount{0};
     float m_swAgcRmsSmooth{-120.0f};
     int m_swAgcBlocks{0};
     float m_swAgcStepPeakDb{-120.0f};

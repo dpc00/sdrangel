@@ -23,6 +23,7 @@
 
 #include <QString>
 #include <QList>
+#include "rtlsdrgainmap.h"
 
 struct RTLSDRSettings {
 	typedef enum {
@@ -83,6 +84,7 @@ struct RTLSDRSettings {
 		SWAGC_PROFILE_COUNT = 6
 	} swAgcProfile_t;
 	int m_swAgcProfile;  //!< SAGC loop constants profile (swAgcProfile_t)
+	int m_gainDistribution; //!< SAGC/manual ladder stage allocation plan (RtlSdrGainDist)
 	// AGC algorithm selector. Each algorithm we have tested stays available, so a mode that
 	// works for one signal (FM, ADS-B, weak or strong) never removes another.
 	typedef enum {

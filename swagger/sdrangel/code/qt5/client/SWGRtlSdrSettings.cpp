@@ -98,6 +98,8 @@ SWGRtlSdrSettings::SWGRtlSdrSettings() {
     m_swAgcTarget_isSet = false;
     swAgcProfile = 0;
     m_swAgcProfile_isSet = false;
+    gainDistribution = 0;
+    m_gainDistribution_isSet = false;
     showControls = 1;
     m_showControls_isSet = false;
     firProfile = 0;
@@ -196,6 +198,8 @@ SWGRtlSdrSettings::init() {
     m_swAgcTarget_isSet = false;
     swAgcProfile = 0;
     m_swAgcProfile_isSet = false;
+    gainDistribution = 0;
+    m_gainDistribution_isSet = false;
     showControls = 1;
     m_showControls_isSet = false;
     firProfile = 0;
@@ -317,6 +321,7 @@ SWGRtlSdrSettings::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&swAgc, pJson["swAgc"], "qint32", "");
     ::SWGSDRangel::setValue(&swAgcTarget, pJson["swAgcTarget"], "qint32", "");
     ::SWGSDRangel::setValue(&swAgcProfile, pJson["swAgcProfile"], "qint32", "");
+    ::SWGSDRangel::setValue(&gainDistribution, pJson["gainDistribution"], "qint32", "");
     ::SWGSDRangel::setValue(&showControls, pJson["showControls"], "qint32", "");
     ::SWGSDRangel::setValue(&firProfile, pJson["firProfile"], "qint32", "");
     ::SWGSDRangel::setValue(&fir_taps, pJson["firTaps"], "QString", "QString");
@@ -452,6 +457,9 @@ SWGRtlSdrSettings::asJsonObject() {
     }
     if(m_swAgcProfile_isSet){
         obj->insert("swAgcProfile", QJsonValue(swAgcProfile));
+    }
+    if(m_gainDistribution_isSet){
+        obj->insert("gainDistribution", QJsonValue(gainDistribution));
     }
     if(m_showControls_isSet){
         obj->insert("showControls", QJsonValue(showControls));
@@ -838,6 +846,16 @@ SWGRtlSdrSettings::setSwAgcProfile(qint32 swAgcProfile) {
 }
 
 qint32
+SWGRtlSdrSettings::getGainDistribution() {
+    return gainDistribution;
+}
+void
+SWGRtlSdrSettings::setGainDistribution(qint32 gainDistribution) {
+    this->gainDistribution = gainDistribution;
+    this->m_gainDistribution_isSet = true;
+}
+
+qint32
 SWGRtlSdrSettings::getShowControls() {
     return showControls;
 }
@@ -1045,6 +1063,9 @@ SWGRtlSdrSettings::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_swAgcProfile_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_gainDistribution_isSet){
             isObjectUpdated = true; break;
         }
         if(m_showControls_isSet){

@@ -65,34 +65,208 @@ static constexpr float kRtlSdrLnaMaxDb = 33.5f;
 static constexpr float kRtlSdrMixMaxDb = 16.1f;
 static constexpr float kRtlSdrVgaMaxDb = 50.0f;
 
-// Stage-ordered gain allocation for best noise figure: fill the earliest stage first (LNA),
-// then the mixer, and let the VGA supply only the remainder. The LNA is the receiver's first
-// active stage and dominates the system noise figure; mixer gain follows; the post-mixer VGA
-// contributes least to SNR. Ascending total gain therefore runs LNA 0..15, then MIX 0..14,
-// then VGA 0..50 dB. The inverse spline gives the exact VGA remainder for the 0.01 dB target.
-static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int preferLna = -1, int preferMix = -1)
+// Gain-distribution plans. The SAGC and manual ladder choose a total target gain in dB and
+// then split it across the three R820T stages according to the selected plan. Every pure
+// stage priority (all six permutations of LNA, MIX, VGA) is available, plus equal-percentage
+// and equal-dB sharing. AUTO uses LNA-first for the ADS-B profile (weak-pulse sensitivity) and
+// equal-percentage for everything else and for the manual gain control.
+typedef enum {
+    RTL_SDR_GAIN_DIST_AUTO = 0,
+    RTL_SDR_GAIN_DIST_EQUAL_PERCENT = 1,
+    RTL_SDR_GAIN_DIST_EQUAL_DB = 2,
+    RTL_SDR_GAIN_DIST_EQUAL_INDEX = 3,
+    RTL_SDR_GAIN_DIST_CAP_75 = 4,
+    RTL_SDR_GAIN_DIST_CAP_50 = 5,
+    RTL_SDR_GAIN_DIST_CAP_25 = 6,
+    RTL_SDR_GAIN_DIST_LNA_MIX_VGA = 7,
+    RTL_SDR_GAIN_DIST_LNA_VGA_MIX = 8,
+    RTL_SDR_GAIN_DIST_MIX_LNA_VGA = 9,
+    RTL_SDR_GAIN_DIST_MIX_VGA_LNA = 10,
+    RTL_SDR_GAIN_DIST_VGA_LNA_MIX = 11,
+    RTL_SDR_GAIN_DIST_VGA_MIX_LNA = 12,
+    RTL_SDR_GAIN_DIST_COUNT = 13
+} RtlSdrGainDist;
+
+static inline int rtlSdrEffectiveGainDist(int dist, bool adsbProfile)
 {
-    (void) preferLna;
-    (void) preferMix;
+    if (dist == RTL_SDR_GAIN_DIST_AUTO) {
+        return adsbProfile ? RTL_SDR_GAIN_DIST_LNA_MIX_VGA : RTL_SDR_GAIN_DIST_EQUAL_PERCENT;
+    }
+    if (dist < RTL_SDR_GAIN_DIST_AUTO || dist >= RTL_SDR_GAIN_DIST_COUNT) {
+        return RTL_SDR_GAIN_DIST_EQUAL_PERCENT;
+    }
+    return dist;
+}
+
+static inline int rtlSdrNearestLnaIndex(float targetDb, int preferLna = -1)
+{
+    int best = 0;
+    float bestScore = 1.0e9f;
+    for (int i = 0; i <= kRtlSdrGainMaxLnaIndex; i++) {
+        float score = std::fabs(rtlsdrLnaGainDb(i) - targetDb);
+        if (i == preferLna) score -= 0.15f;
+        if (score < bestScore - 1.0e-5f) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static inline int rtlSdrNearestMixIndex(float targetDb, int preferMix = -1)
+{
+    int best = 0;
+    float bestScore = 1.0e9f;
+    for (int i = 0; i <= kRtlSdrGainMaxMixIndex; i++) {
+        float score = std::fabs(rtlsdrMixGainDb(i) - targetDb);
+        if (i == preferMix) score -= 0.15f;
+        if (score < bestScore - 1.0e-5f) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static inline int rtlSdrFloorLnaIndex(float maxDb)
+{
+    int best = 0;
+    for (int i = 0; i <= kRtlSdrGainMaxLnaIndex; i++) {
+        if (rtlsdrLnaGainDb(i) <= maxDb + 1.0e-4f) best = i;
+        else break;
+    }
+    return best;
+}
+
+static inline int rtlSdrFloorMixIndex(float maxDb)
+{
+    int best = 0;
+    for (int i = 0; i <= kRtlSdrGainMaxMixIndex; i++) {
+        if (rtlsdrMixGainDb(i) <= maxDb + 1.0e-4f) best = i;
+        else break;
+    }
+    return best;
+}
+
+static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT,
+                                                  int preferLna = -1, int preferMix = -1)
+{
     targetDb = targetDb < 0.0f ? 0.0f : (targetDb > kRtlSdrAgcMaxDb ? kRtlSdrAgcMaxDb : targetDb);
+    dist = rtlSdrEffectiveGainDist(dist, false);
 
     int bestL = 0;
-    for (int l = 0; l <= kRtlSdrGainMaxLnaIndex; l++) {
-        if (rtlsdrLnaGainDb(l) <= targetDb + 1.0e-4f) bestL = l;
-        else break;
-    }
-    const float lnaDb = rtlsdrLnaGainDb(bestL);
-    const float afterLnaDb = targetDb - lnaDb;
-
     int bestM = 0;
-    for (int m = 0; m <= kRtlSdrGainMaxMixIndex; m++) {
-        if (rtlsdrMixGainDb(m) <= afterLnaDb + 1.0e-4f) bestM = m;
-        else break;
-    }
-    const float mixDb = rtlsdrMixGainDb(bestM);
-    const float vgaDb = targetDb - lnaDb - mixDb < 0.0f ? 0.0f
-                      : (targetDb - lnaDb - mixDb > kRtlSdrVgaMaxDb ? kRtlSdrVgaMaxDb : targetDb - lnaDb - mixDb);
+    float lnaDb = 0.0f;
+    float mixDb = 0.0f;
+    float vgaDb = 0.0f;
 
+    if (dist == RTL_SDR_GAIN_DIST_EQUAL_PERCENT) {
+        const float pct = targetDb * 100.0f / kRtlSdrAgcMaxDb;
+        bestL = rtlSdrNearestLnaIndex(pct * 0.01f * kRtlSdrLnaMaxDb, preferLna);
+        bestM = rtlSdrNearestMixIndex(pct * 0.01f * kRtlSdrMixMaxDb, preferMix);
+        lnaDb = rtlsdrLnaGainDb(bestL);
+        mixDb = rtlsdrMixGainDb(bestM);
+        vgaDb = targetDb - lnaDb - mixDb;
+    } else if (dist == RTL_SDR_GAIN_DIST_EQUAL_DB) {
+        // Equal dB share, with water-filling when a stage reaches its maximum.
+        float alloc[3] = { 0.0f, 0.0f, 0.0f };
+        const float cap[3] = { kRtlSdrLnaMaxDb, kRtlSdrMixMaxDb, kRtlSdrVgaMaxDb };
+        bool open[3] = { true, true, true };
+        float rem = targetDb;
+        for (int iter = 0; iter < 3; iter++) {
+            int n = (open[0] ? 1 : 0) + (open[1] ? 1 : 0) + (open[2] ? 1 : 0);
+            if (n == 0) break;
+            const float share = rem / (float) n;
+            bool capped = false;
+            for (int i = 0; i < 3; i++) {
+                if (!open[i]) continue;
+                const float room = cap[i] - alloc[i];
+                if (room <= share + 1.0e-5f) {
+                    alloc[i] = cap[i];
+                    rem -= room;
+                    open[i] = false;
+                    capped = true;
+                }
+            }
+            if (!capped) {
+                for (int i = 0; i < 3; i++) {
+                    if (open[i]) alloc[i] += share;
+                }
+                rem = 0.0f;
+                break;
+            }
+        }
+        bestL = rtlSdrNearestLnaIndex(alloc[0], preferLna);
+        bestM = rtlSdrNearestMixIndex(alloc[1], preferMix);
+        lnaDb = rtlsdrLnaGainDb(bestL);
+        mixDb = rtlsdrMixGainDb(bestM);
+        vgaDb = targetDb - lnaDb - mixDb;
+    } else if (dist == RTL_SDR_GAIN_DIST_EQUAL_INDEX) {
+        // Same fraction of each stage's discrete index range (LNA 0..15, MIX 0..14), with VGA
+        // supplying the exact dB remainder.
+        const float pct = targetDb / kRtlSdrAgcMaxDb;
+        bestL = (int) std::lround(pct * kRtlSdrGainMaxLnaIndex);
+        bestM = (int) std::lround(pct * kRtlSdrGainMaxMixIndex);
+        bestL = bestL < 0 ? 0 : (bestL > kRtlSdrGainMaxLnaIndex ? kRtlSdrGainMaxLnaIndex : bestL);
+        bestM = bestM < 0 ? 0 : (bestM > kRtlSdrGainMaxMixIndex ? kRtlSdrGainMaxMixIndex : bestM);
+        lnaDb = rtlsdrLnaGainDb(bestL);
+        mixDb = rtlsdrMixGainDb(bestM);
+        vgaDb = targetDb - lnaDb - mixDb;
+    } else if (dist == RTL_SDR_GAIN_DIST_CAP_75 || dist == RTL_SDR_GAIN_DIST_CAP_50
+               || dist == RTL_SDR_GAIN_DIST_CAP_25) {
+        // Balanced allocation with the LNA/MIX share capped at 75/50/25 % of their maximum.
+        // VGA absorbs the remainder; above VGA's 50 dB range the front-end is allowed past
+        // the cap so the full 99.6 dB range is still reachable.
+        const float capFrac = dist == RTL_SDR_GAIN_DIST_CAP_75 ? 0.75f
+                            : (dist == RTL_SDR_GAIN_DIST_CAP_50 ? 0.50f : 0.25f);
+        const float pct = targetDb / kRtlSdrAgcMaxDb;
+        const float feEqual = pct * (kRtlSdrLnaMaxDb + kRtlSdrMixMaxDb);
+        const float feCapped = capFrac * (kRtlSdrLnaMaxDb + kRtlSdrMixMaxDb);
+        const float feNeededForVga = targetDb > kRtlSdrVgaMaxDb ? targetDb - kRtlSdrVgaMaxDb : 0.0f;
+        const float feTarget = std::fmax(std::fmin(feEqual, feCapped), feNeededForVga);
+        const float feFrac = feTarget / (kRtlSdrLnaMaxDb + kRtlSdrMixMaxDb);
+        bestL = rtlSdrNearestLnaIndex(feFrac * kRtlSdrLnaMaxDb, preferLna);
+        bestM = rtlSdrNearestMixIndex(feFrac * kRtlSdrMixMaxDb, preferMix);
+        lnaDb = rtlsdrLnaGainDb(bestL);
+        mixDb = rtlsdrMixGainDb(bestM);
+        vgaDb = targetDb - lnaDb - mixDb;
+    } else {
+        int order[3] = { 2, 1, 0 }; // VGA, MIX, LNA default
+        switch (dist) {
+        case RTL_SDR_GAIN_DIST_LNA_MIX_VGA: order[0] = 0; order[1] = 1; order[2] = 2; break;
+        case RTL_SDR_GAIN_DIST_LNA_VGA_MIX: order[0] = 0; order[1] = 2; order[2] = 1; break;
+        case RTL_SDR_GAIN_DIST_MIX_LNA_VGA: order[0] = 1; order[1] = 0; order[2] = 2; break;
+        case RTL_SDR_GAIN_DIST_MIX_VGA_LNA: order[0] = 1; order[1] = 2; order[2] = 0; break;
+        case RTL_SDR_GAIN_DIST_VGA_LNA_MIX: order[0] = 2; order[1] = 0; order[2] = 1; break;
+        case RTL_SDR_GAIN_DIST_VGA_MIX_LNA: order[0] = 2; order[1] = 1; order[2] = 0; break;
+        default: break;
+        }
+        float remaining = targetDb;
+        for (int k = 0; k < 3; k++) {
+            if (order[k] == 0) {
+                const float take = remaining < kRtlSdrLnaMaxDb ? remaining : kRtlSdrLnaMaxDb;
+                bestL = rtlSdrFloorLnaIndex(take);
+                lnaDb = rtlsdrLnaGainDb(bestL);
+                remaining -= lnaDb;
+            } else if (order[k] == 1) {
+                const float take = remaining < kRtlSdrMixMaxDb ? remaining : kRtlSdrMixMaxDb;
+                bestM = rtlSdrFloorMixIndex(take);
+                mixDb = rtlsdrMixGainDb(bestM);
+                remaining -= mixDb;
+            } else {
+                const float take = remaining < kRtlSdrVgaMaxDb ? remaining : kRtlSdrVgaMaxDb;
+                vgaDb = take;
+                remaining -= take;
+            }
+        }
+        if (remaining > 1.0e-4f && vgaDb < kRtlSdrVgaMaxDb) {
+            const float room = kRtlSdrVgaMaxDb - vgaDb;
+            const float add = remaining < room ? remaining : room;
+            vgaDb += add;
+        }
+    }
+
+    vgaDb = vgaDb < 0.0f ? 0.0f : (vgaDb > kRtlSdrVgaMaxDb ? kRtlSdrVgaMaxDb : vgaDb);
     RtlSdrGainStep step;
     step.lna = bestL;
     step.mix = bestM;
@@ -105,16 +279,17 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int preferLna =
     return step;
 }
 
-static inline RtlSdrGainStep rtlSdrGainStepForPercentTenths(int percentTenths)
+static inline RtlSdrGainStep rtlSdrGainStepForPercentTenths(int percentTenths, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT)
 {
     percentTenths = percentTenths < 0 ? 0 : (percentTenths > 1000 ? 1000 : percentTenths);
-    return rtlSdrGainStepForDb((float) percentTenths * kRtlSdrAgcStepDb / 10.0f);
+    return rtlSdrGainStepForDb((float) percentTenths * kRtlSdrAgcStepDb / 10.0f, dist);
 }
 
 static inline RtlSdrGainStep rtlSdrGainStepForPercentMilli(int percentMilli, int preferLna = -1, int preferMix = -1)
 {
     percentMilli = percentMilli < 0 ? 0 : (percentMilli > 100000 ? 100000 : percentMilli);
-    return rtlSdrGainStepForDb((float) percentMilli * kRtlSdrAgcStepDb / 1000.0f, preferLna, preferMix);
+    return rtlSdrGainStepForDb((float) percentMilli * kRtlSdrAgcStepDb / 1000.0f,
+                               RTL_SDR_GAIN_DIST_EQUAL_PERCENT, preferLna, preferMix);
 }
 
 static inline float rtlSdrAgcLadderGainDb(float percent)
@@ -123,10 +298,10 @@ static inline float rtlSdrAgcLadderGainDb(float percent)
     return percent * kRtlSdrAgcStepDb;
 }
 
-static inline RtlSdrGainStep rtlSdrAgcLadderEntry(int pos)
+static inline RtlSdrGainStep rtlSdrAgcLadderEntry(int pos, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT)
 {
     pos = pos < 0 ? 0 : (pos >= kRtlSdrAgcLadderSize ? kRtlSdrAgcLadderSize - 1 : pos);
-    return rtlSdrGainStepForDb((float) pos * kRtlSdrAgcLadderStepDb);
+    return rtlSdrGainStepForDb((float) pos * kRtlSdrAgcLadderStepDb, dist);
 }
 
 // WebAPI gain remains a 0..496 (0.0..49.6 dB) stock-scale composite value mapped linearly to
@@ -144,9 +319,9 @@ static inline int rtlSdrAgcLadderGainTenths(int pos)
     return (int) std::lround((float) pos * 496.0f / 9960.0f);
 }
 
-static inline int rtlSdrAgcLadderFrontEndTenths(int pos)
+static inline int rtlSdrAgcLadderFrontEndTenths(int pos, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT)
 {
-    return rtlSdrAgcLadderEntry(pos).frontEndTenths;
+    return rtlSdrAgcLadderEntry(pos, dist).frontEndTenths;
 }
 
 static inline int rtlSdrAgcLadderPosForGain(int gainTenths)
@@ -168,10 +343,11 @@ static inline int rtlSdrAgcLadderPosForStages(int lna, int mix, int vgaWord)
 
 // Composite stock/WebAPI gain (tenths of a dB on the 0..49.6 scale) -> tandem percentage
 // ladder step.
-static inline void rtlSdrGainToStages(int gainTenths, int *lnaIdx, int *mixIdx, int *vgaWord)
+static inline void rtlSdrGainToStages(int gainTenths, int *lnaIdx, int *mixIdx, int *vgaWord,
+                                      int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT)
 {
     const int pos = rtlSdrAgcLadderPosForGain(gainTenths);
-    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos);
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
     if (lnaIdx) *lnaIdx = step.lna;
     if (mixIdx) *mixIdx = step.mix;
     if (vgaWord) *vgaWord = step.vgaWord;

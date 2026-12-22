@@ -146,6 +146,9 @@ public:
     qint32 getSwAgcProfile();
     void setSwAgcProfile(qint32 swAgcProfile);
 
+    qint32 getGainDistribution();
+    void setGainDistribution(qint32 gainDistribution);
+
     qint32 getShowControls();
     void setShowControls(qint32 showControls);
 
@@ -284,6 +287,9 @@ private:
 
     qint32 swAgcProfile;
     bool m_swAgcProfile_isSet;
+
+    qint32 gainDistribution;
+    bool m_gainDistribution_isSet;
 
     qint32 showControls;
     bool m_showControls_isSet;

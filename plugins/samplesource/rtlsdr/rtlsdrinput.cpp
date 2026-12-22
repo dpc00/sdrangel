@@ -1150,7 +1150,8 @@ int RTLSDRInput::webapiSettingsPutPatch(
                 }
             } else {
                 int lnaIdx = 0, mixIdx = 0, vgaWord = 0;
-                rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord);
+                rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord,
+                                   rtlSdrEffectiveGainDist(settings.m_gainDistribution, false));
                 if (!keys.contains("lnaGain")) settings.m_lnaGain = lnaIdx;
                 if (!keys.contains("lnaGainMode")) settings.m_lnaGainMode = true;
                 if (!keys.contains("mixGain")) settings.m_mixGain = mixIdx;
@@ -1311,6 +1312,15 @@ void RTLSDRInput::webapiUpdateDeviceSettings(
             settings.m_swAgcProfile = RTLSDRSettings::SWAGC_PROFILE_COUNT - 1;
         }
     }
+    if (deviceSettingsKeys.contains("gainDistribution")) {
+        settings.m_gainDistribution = response.getRtlSdrSettings()->getGainDistribution();
+        if (settings.m_gainDistribution < RTL_SDR_GAIN_DIST_AUTO) {
+            settings.m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
+        }
+        if (settings.m_gainDistribution >= RTL_SDR_GAIN_DIST_COUNT) {
+            settings.m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
+        }
+    }
     if (deviceSettingsKeys.contains("agcMode")) {
         settings.m_agcMode = response.getRtlSdrSettings()->getAgcMode();
     }
@@ -1383,6 +1393,7 @@ void RTLSDRInput::webapiFormatDeviceSettings(SWGSDRangel::SWGDeviceSettings& res
     response.getRtlSdrSettings()->setSwAgc((rawOk && settings.m_swAgc) ? 1 : 0);
     response.getRtlSdrSettings()->setSwAgcTarget(settings.m_swAgcTargetDb);
     response.getRtlSdrSettings()->setSwAgcProfile(settings.m_swAgcProfile);
+    response.getRtlSdrSettings()->setGainDistribution(settings.m_gainDistribution);
     response.getRtlSdrSettings()->setAgcMode(rawOk ? settings.m_agcMode : (int) RTLSDRSettings::AGC_MODE_OFF);
     response.getRtlSdrSettings()->setShowControls(settings.m_showControls);
     response.getRtlSdrSettings()->setFirProfile(settings.m_firProfile);
@@ -1575,6 +1586,9 @@ void RTLSDRInput::webapiReverseSendSettings(const QList<QString>& deviceSettings
     }
     if (deviceSettingsKeys.contains("swAgcProfile") || force) {
         swgRtlSdrSettings->setSwAgcProfile(settings.m_swAgcProfile);
+    }
+    if (deviceSettingsKeys.contains("gainDistribution") || force) {
+        swgRtlSdrSettings->setGainDistribution(settings.m_gainDistribution);
     }
     if (deviceSettingsKeys.contains("agcMode") || force) {
         swgRtlSdrSettings->setAgcMode(settings.m_agcMode);

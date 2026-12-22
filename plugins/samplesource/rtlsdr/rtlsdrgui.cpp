@@ -85,9 +85,9 @@ static const float s_vgaGainDb[16] = {
 };
 
 // Total stage gain in dB for one position of the percentage-tandem main Gain ladder.
-static inline float s_ladderPosDb(int pos)
+static inline float s_ladderPosDb(int pos, int dist)
 {
-    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos);
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
     return s_lnaGainDb(step.lna) + s_mixGainDb(step.mix) + r82xxIfAgcRawToGainDb(step.vgaWord);
 }
 
@@ -1150,7 +1150,8 @@ void RTLSDRGui::applyGainStaircase(int pos)
             // ADS-B clip guard is a latched hold-only profile: the main Gain slider stays
             // active as a controlled override/reseed of the SAGC gain. Hardware AGC stages
             // remain under their own control because the SAGC apply path skips them.
-            const float gainDb = s_ladderPosDb(pos);
+            const int dist = rtlSdrEffectiveGainDist(m_settings.m_gainDistribution, true);
+            const float gainDb = s_ladderPosDb(pos, dist);
             ui->gainText->setText(tr("%1 dB").arg(gainDb, 0, 'f', 2));
             m_settings.m_gain = rtlSdrAgcLadderGainTenths(pos);
             m_regEditHold.restart();
@@ -1163,7 +1164,8 @@ void RTLSDRGui::applyGainStaircase(int pos)
         return;
     }
     if (pos < 0 || pos >= kRtlSdrAgcLadderSize) return;
-    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos);
+    const int dist = rtlSdrEffectiveGainDist(m_settings.m_gainDistribution, false);
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
     lna = step.lna;
     mix = step.mix;
     vgaWord = step.vgaWord;
@@ -1180,7 +1182,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
         if (m_cMixMode) m_cMixMode->setChecked(false);
         if (ui->agc) ui->agc->setChecked(false);
     }
-    ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos), 0, 'f', 2));
+    ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos, dist), 0, 'f', 2));
     m_settings.m_gain = gain;
     m_settings.m_lnaGain = lna;
     m_settings.m_lnaGainMode = true;    // manual
@@ -1687,7 +1689,7 @@ void RTLSDRGui::setupRegisterPanel()
     rfRowLayout->addStretch(1);
     m_cSwAgc = new QCheckBox(rfRow);
     m_cSwAgc->setChecked(m_settings.m_swAgc);
-    m_cSwAgc->setToolTip(tr("SAGC switch. ON follows the stage-ordered ladder (LNA first, then MIX, then VGA) for best noise figure, driving the R820T VGA pin word for fine control; hardware AGC stages are left to the tuner. OFF freezes the last applied stages as the manual setting."));
+    m_cSwAgc->setToolTip(tr("SAGC switch. ON adjusts gain using the selected Gain distribution plan and drives the R820T VGA pin word; hardware AGC stages are left to the tuner. OFF freezes the last applied stages as the manual setting."));
     rfRowLayout->addWidget(m_cSwAgc);
     rfRowLayout->addWidget(new QLabel(tr("SAGC"), rfRow));
     m_rbSwAgc = new QLabel(QStringLiteral("--"), rfRow);
@@ -1824,6 +1826,32 @@ void RTLSDRGui::setupRegisterPanel()
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_swAgcProfile = idx;
         m_settingsKeys.append("swAgcProfile");
+        sendSettings();
+    });
+
+    // SAGC / manual-ladder stage allocation plan.
+    feGrid->addWidget(new QLabel(tr("Gain distribution"), feBox), 3, 0);
+    m_comboGainDistribution = new QComboBox(feBox);
+    m_comboGainDistribution->addItem(tr("Auto (ADS-B LNA-first; else equal %)"));
+    m_comboGainDistribution->addItem(tr("Equal percentage"));
+    m_comboGainDistribution->addItem(tr("Equal dB share"));
+    m_comboGainDistribution->addItem(tr("Equal step index"));
+    m_comboGainDistribution->addItem(tr("Front-end cap 75%"));
+    m_comboGainDistribution->addItem(tr("Front-end cap 50%"));
+    m_comboGainDistribution->addItem(tr("Front-end cap 25%"));
+    m_comboGainDistribution->addItem(tr("LNA > MIX > VGA (max sensitivity)"));
+    m_comboGainDistribution->addItem(tr("LNA > VGA > MIX"));
+    m_comboGainDistribution->addItem(tr("MIX > LNA > VGA"));
+    m_comboGainDistribution->addItem(tr("MIX > VGA > LNA"));
+    m_comboGainDistribution->addItem(tr("VGA > LNA > MIX"));
+    m_comboGainDistribution->addItem(tr("VGA > MIX > LNA (max headroom)"));
+    m_comboGainDistribution->setCurrentIndex(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
+            m_settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
+    m_comboGainDistribution->setToolTip(tr("How SAGC / manual total gain is split across LNA, MIX and VGA. Auto: LNA-first for ADS-B, equal percentage otherwise. Hardware AGC stages stay under the tuner's control."));
+    feGrid->addWidget(m_comboGainDistribution, 3, 1, 1, 2);
+    connect(m_comboGainDistribution, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        m_settings.m_gainDistribution = idx;
+        m_settingsKeys.append("gainDistribution");
         sendSettings();
     });
 
@@ -2358,6 +2386,7 @@ void RTLSDRGui::setupRegisterPanel()
         if (m_cRfFilt) m_cRfFilt->setEnabled(false);
         if (m_cSwAgc) m_cSwAgc->setEnabled(false);
         if (m_comboSwAgcProfile) m_comboSwAgcProfile->setEnabled(false);
+        if (m_comboGainDistribution) m_comboGainDistribution->setEnabled(false);
         if (m_rawNotice) m_rawNotice->setVisible(true);
     }
 }
@@ -2845,6 +2874,12 @@ void RTLSDRGui::updateRegisterReadback()
         const QSignalBlocker b(m_comboSwAgcProfile);
         m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
         m_comboSwAgcProfile->setEnabled(m_rawAccess);
+    }
+    if (m_comboGainDistribution) {
+        const QSignalBlocker b(m_comboGainDistribution);
+        m_comboGainDistribution->setCurrentIndex(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
+                m_settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
+        m_comboGainDistribution->setEnabled(m_rawAccess);
     }
     if (m_autoButton) {
         m_autoButton->setEnabled(m_sampleSource->isDeRunning());
