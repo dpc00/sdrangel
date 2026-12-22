@@ -1378,3 +1378,63 @@ clearly worse, while the 55-90% region was comparatively flat. Traffic-dependent
 variation still dominates small differences; the defensible summary is a broad
 moderate-to-high front-end sweet region (roughly 70-90%), not a single exact
 percentage.
+
+## 22. Nooelec Ham It Up Plus v2 LNA gain and live FM check (2026-12-22)
+
+The earlier note about the Ham It Up having no amplification applied to the non-Plus
+variants. The Ham It Up Plus v2 (datasheet dated 2024-01-09, revision 1) has a
+switchable built-in LNA and Mode 1-4 curves on pages 3-4. Its electrical-spec table
+only lists the upconvert conversion loss (8.5 dB min, 10 dB typical); the LNA gain
+is given by the Mode 2 plot.
+
+Digitized from the datasheet plots (curve reading, not an extra table in the PDF):
+
+| Frequency | Mode 2 LNA gain | Mode 1 passthrough gain |
+|---|---:|---:|
+| 1-5 MHz | ~15.0 dB | ~-4.0 dB |
+| 14-30 MHz | ~14.8 dB | ~-3.0 dB |
+| 88-108 MHz (FM broadcast) | ~14.5-14.6 dB | ~-2.4 dB |
+| 150-300 MHz | ~14.5 dB | ~-2.5 dB |
+| 1 GHz | ~13.6 dB | ~-4.1 dB |
+| 1.5 GHz | ~13.1 dB | ~-4.4 dB |
+| 2.4 GHz | ~8.3 dB | ~-8 dB |
+| 3 GHz | ~6.1 dB | ~-11 dB |
+
+The other two upconvert modes are different again:
+
+- Mode 3 (upconvert only): conversion gain about -9 to -10 dB on HF, matching the
+  10 dB typical conversion loss in the table.
+- Mode 4 (LNA + upconvert): net conversion gain is positive, about +8 to +10 dB on
+  HF (+9.5 dB at 14 MHz), rolling off steeply above 60 MHz.
+
+Consequently, a power correction for an external Ham It Up is mode- and
+frequency-dependent. Upconvert-only needs roughly +9 to +10 dB added to converter
+output readings to refer them to the converter RF input; LNA+upconvert is net gain
+and needs the opposite sign. A single fixed "10 dB loss" correction is wrong when
+the LNA is enabled.
+
+### 22.1 Live 98.5 MHz A/B check
+
+Tested on the live R820T (Nooelec NESDR SMArt v5) at 2.4 MS/s, tuned to a stable FM
+broadcast signal at 98.5 MHz. RTL-SDR gain was held fixed manually (LNA index 3,
+MIX index 3, VGA code 8; SAGC off; registered reg05=0x93, reg07=0x63, reg0C=0x68),
+with no clipping in either state. Measurement was the spectrum channel-power
+measurement over 250 kHz with 50-FFT moving average. Only the Ham It Up LNA switch
+was changed between the two readings.
+
+| Ham It Up state | Channel power (250 kHz) | Device SNR | Window RMS | Window peak |
+|---|---:|---:|---:|---:|
+| LNA off (Mode 1 Through) | -45.0 dB | 5.7 dB | -43.2 dBFS | -30.0 dBFS |
+| LNA on (Mode 2 LNA) | -26.7 dB | 15.6 dB | -29.2 dBFS | -17.0 dBFS |
+| Difference (on - off) | +18.3 dB | +9.9 dB | +14.0 dB | +13.0 dB |
+
+The 250 kHz noise floor at +400 kHz offset rose from -51.0 dB with LNA off to
+-41.7 dB with LNA on (+9.3 dB), while the station channel rose +18.3 dB. An earlier
+pair under the same fixed settings gave -45.0 dB off and -27.5 dB on (+17.5 dB), so
+the switch-position difference is about 17.5-18.3 dB, consistent within measurement
+and signal variation with the datasheet prediction of ~17 dB at 98 MHz (14.6 dB LNA
+gain plus recovery of the 2.4 dB passthrough path loss). The total channel-power
+change is the robust number; subtracting the adjacent noise floor to estimate
+signal-only gain gives a larger, more offset-sensitive figure (~19 dB) and is not
+relied on here. The live 1090 MHz ADS-B configuration was restored after the test.
+
