@@ -1165,9 +1165,13 @@ therefore **unreliable and is not evidence of a thermal improvement**. The therm
 remains an unverified hypothesis pending objective probe/IR-camera A/B testing; no probe or
 ambient log has been recorded yet. The code path is consistent with less stress (duplicate
 live-stream re-init, retry storm, auto-restart and no-standby paths removed), but that is
-not a measured thermal result. A later user report after the teardown fixes
-said the device was not "too hot to touch" as it usually became over comparable runs; this
-is also a qualitative field report only, pending the probe/IR-camera A/B test.
+not a measured thermal result. A later user report after the teardown fixes said the device
+was not "too hot to touch" as it usually became over comparable runs; after another
+full-tilt ADS-B run the user estimated by hand that it was at roughly 0.5-0.9 of its usual
+peak temperature and said it was better, having been quite uncomfortable before. Both are
+subjective touch reports from an observer who had earlier reported flu-like symptoms and
+flawed heat perception, so they are recorded as qualitative field notes only, pending the
+probe/IR-camera A/B test or a USB power-meter electrical-load comparison.
 
 A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
