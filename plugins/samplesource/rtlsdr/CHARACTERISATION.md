@@ -1336,3 +1336,25 @@ distribution produced materially worse ADS-B statistics than Front-end cap 75%.
 **Decision:** the ADS-B portion of `Auto` now resolves to `RTL_SDR_GAIN_DIST_CAP_75`
 (Front-end cap 75%); non-ADS-B plans and manual gain remain Equal percentage. The GUI
 label/tooltip, Swagger description and readme were updated to match.
+
+### 21.1 Correction and manual front-end-fraction search (2026-12-22)
+
+A code check after the first sweep found that at the tested 67.3 dB total-gain
+target, **Front-end cap 75% and Equal percentage resolve to the same stage split**
+(LNA 9 / MIX 8; the equal-percentage front-end share is 67.6%, below the 75% cap, so
+the cap does not bind). The 2% difference between their raw rates in the table above
+is therefore run-to-run traffic noise, not a real advantage for 75%. Combining the
+two equivalent groups gives roughly 12.25 ADS-B frames/s, essentially tied with
+Equal step index at 12.16 frames/s (LNA 10 / MIX 9, about 72.5% front-end share).
+Auto/LNA-first (about 100% front-end share) was still clearly lower in the
+interleaved comparison.
+
+Manual front-end-fraction testing was started by switching SAGC off and writing
+explicit LNA/MIX indices and the VGA pin word for a constant 67.3 dB total gain.
+The first pass covered front-end fractions from 50% to 90%: 50% and 60% were low,
+66% was moderate, 72.5% was highest in that pass, and 75%/82.5% were lower, with
+90% recovering somewhat; however airliner traffic collapsed during the middle of
+the pass (0.4-1 frames/s), so the pass is not conclusive and the binary search must
+be repeated while active aircraft are present. The live setting was restored to
+SAGC ADS-B clip-guard with distribution 4 (currently resolving to equal-percentage
+stage split at the 67.3 dB seed). No final numerical cap optimum is claimed yet.
