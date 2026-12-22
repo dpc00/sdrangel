@@ -1091,9 +1091,14 @@ The R820T PLL is a fractional-N sigma-delta synthesizer with an integer divider 
 VCO-to-mixer divider (`mix_div` 2..64). Relevant controllable fields are:
 
 - `R10` — `SEL_DIV` VCO-to-mixer divider, `REFDIV2`, crystal drive / reference divider fields.
-- `R12` — VCO current (bits 7:5; RTL-SDR Blog sets this to maximum for L-band lock/heat
-  stability, already inherited by this fork), dither disable bit 4, `PW_SDM` bit 3
-  (0 = fractional-N on, 1 = integer-N off), bits 2:0.
+- `R12` — `pw_vco`/VCO current (bits 7:5; lower field value = higher current: `000` max,
+  `110` min, `111` off), dither disable bit 4, `PW_SDM` bit 3 (0 = fractional-N on,
+  1 = integer-N off), and charge-pump offset bits 2:0. RTL-SDR Blog commit `d80421b`
+  ("l-band lock optimizations", 2023) writes the full byte `0x06` on every tune:
+  `pw_vco = 000` (maximum) plus charge-pump offset `110`. Stock librtlsdr 2.0.3/osmocom
+  instead starts at `0x80` (`pw_vco = 100`) and steps to `0x60` only when lock fails.
+  This behaviour came with the `rtl-sdr-blog` fork baseline; the async-reap, STALL-retry,
+  PLL-lock and dither commits in this fork did not add it.
 - `R14` — integer divider (`Nint = 4*ni + si + 13`).
 - `R15`/`R16` — fractional sigma-delta modulator word.
 - `R1A[3:2]` — PLL autotune clock: 128 kHz / 32 kHz / 8 kHz. The driver uses 128 kHz during
@@ -1107,9 +1112,18 @@ Published community findings:
   configuration), and GNSS/phase work found frequency error roughly doubles when dithering is
   disabled. Default dithering on is the right general-purpose setting; dither off is only a
   niche coherent/timing experiment.
-- **VCO current** is the expert-recommended PLL change for L-band heat/lock instability:
-  RTL-SDR Blog's modified driver sets VCO current to maximum instead of starting low and
-  bumping on lock failure. Our fork already carries this behaviour.
+- **VCO current and heat:** RTL-SDR Blog's max-current change is a lock-margin measure
+  for L-band thermal PLL drift (their test improved a failing dongle from ~20 s to ~2 min
+  before loss of lock; with passive cooling it ran indefinitely). It is not a cooling
+  mechanism: raising VCO bias unconditionally slightly increases tuner current and heat,
+  and the R820T/RTL2832U/U3V LDO already dissipate most of the heat. The change is
+  inherited from the rtl-sdr-blog baseline, but it is a real difference from stock
+  librtlsdr 2.0.3. The size of the temperature difference and whether it is material at
+  VHF/UHF (where L-band lock margin is not needed) can only be established with the
+  objective USB power-meter / thermal-probe A/B in `doc/temperature_ab_test.md`; do not
+  draw a thermal conclusion from touch, and do not revert the setting silently. A test
+  build with stock `0x80` (or maximum only above ~1.5 GHz) is the right way to quantify
+  the trade-off if heat reduction is the priority.
 - **Spur prevention / detuning**: the old R820T driver had a "spur prevention" path that
   deliberately detuned the VCO onto crystal harmonics, causing tuning errors up to tens of
   kHz. This was widely reported as worse for general SDR use than the spurs it avoided; it is
