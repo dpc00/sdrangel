@@ -70,6 +70,8 @@ With SR as the sample rate before decimation Fc is calculated as:
 
 This button opens a dialog to set the transverter mode frequency translation options. The details about this dialog can be found [here](../../../sdrgui/gui/transverterdialog.md)
 
+For a Nooelec Ham It Up Plus v2 upconverter, frequency-dependent Mode 1-4 calibration curves and import notes are available in [`calibration/README.md`](calibration/README.md). They are applied through the main spectrum calibration dialog; see also `CHARACTERISATION.md` section 22.
+
 <h3>6: Toggle low/high sample rate range</h3>
 
 When button is on the sample rate can vary from 230 kS/s to 300 kS/s

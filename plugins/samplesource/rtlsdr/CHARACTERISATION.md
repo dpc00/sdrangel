@@ -1438,3 +1438,24 @@ change is the robust number; subtracting the adjacent noise floor to estimate
 signal-only gain gives a larger, more offset-sensitive figure (~19 dB) and is not
 relied on here. The live 1090 MHz ADS-B configuration was restored after the test.
 
+### 22.2 Storing the Ham It Up curves in spectrum calibration
+
+The Mode 1-4 curves can be entered into SDRangel's existing **spectrum calibration**
+as frequency-indexed correction points without changing the driver or DSP. The
+generated CSV files and usage notes are in
+[`calibration/README.md`](calibration/README.md):
+
+- `HamItUpPlusV2_Mode1_Passthrough.csv`
+- `HamItUpPlusV2_Mode2_LNA.csv`
+- `HamItUpPlusV2_Mode3_Upconvert.csv`
+- `HamItUpPlusV2_Mode4_LNA_Upconvert.csv`
+
+The format is SDRangel's calibration import
+(`Frequency,Relative,Calibrated`) with `Relative = 0` and `Calibrated = -G(f)` so the
+displayed spectrum is referred back to the converter RF input. Use the Log (dB-linear)
+interpolation option, select the file matching the current Ham It Up switch mode, and
+add a single whole-chain constant if absolute dBm rather than relative input-referred
+levels are wanted. Limits: calibration applies only to the spectrum display, and
+SDRangel applies one shift selected from the displayed centre frequency across the
+whole span, not a bin-by-bin curve.
+
