@@ -118,12 +118,12 @@ allocation plan for both the manual ladder and SAGC:
 
 | Selection | Allocation |
 |---|---|
-| Auto (0) | Front-end cap 75% for ADS-B profile 5; Equal percentage for everything else |
+| Auto (0) | LNA > MIX > VGA for ADS-B profile 5; Equal percentage for everything else |
 | Equal percentage (1) | each stage at the same percentage of its own maximum dB; VGA exact remainder |
 | Equal dB share (2) | water-fill equal dB to LNA/MIX/VGA, spilling past a capped stage |
 | Equal step index (3) | LNA and MIX at the same fraction of their discrete index range; VGA remainder |
 | Front-end cap 75/50/25 % (4–6) | balanced allocation with LNA/MIX capped at 75/50/25 % of their max; VGA absorbs remainder (front-end allowed past cap above VGA's 50 dB range) |
-| LNA > MIX > VGA (7) | fill LNA to max, then MIX, then VGA (max noise-figure priority) |
+| LNA > MIX > VGA (7) | fill LNA to max, then MIX, then VGA (max noise-figure priority / ADS-B Auto) |
 | LNA > VGA > MIX (8) | LNA first, VGA next, MIX last |
 | MIX > LNA > VGA (9) | MIX first, LNA next, VGA last |
 | MIX > VGA > LNA (10) | MIX first, VGA next, LNA last |
@@ -158,8 +158,8 @@ settled by an AGC as well as manual values `[code]`.
   `IF_AGC_MAN_VAL` word (manual `rtlAgc` or SAGC loop).
 - **SAGC on**: one software loop produces a **floating-point total gain in dB** (not a 14-bit
   word or integer percentage), maps it onto the shared 0.01 dB linear-dB ladder using the
-  selected **Gain distribution** plan (Auto: equal percentage for normal profiles, Front-end
-  cap 75% for ADS-B), and moves manual LNA, MIX and the VGA pin word together to hold the `swAgcTarget` RMS
+  selected **Gain distribution** plan (Auto: equal percentage for normal profiles, LNA-first for
+  ADS-B), and moves manual LNA, MIX and the VGA pin word together to hold the `swAgcTarget` RMS
   target (default -10 dBFS; saved FM config uses -12 dBFS). If the LNA AGC or MIX AGC checkbox is
   on, that stage is left to the tuner hardware AGC and SAGC moves only the stages that remain
   manual (VGA only if both are on) `[code]`. SAGC always double-checks the actual chip R05/R07
@@ -633,7 +633,7 @@ dBFS`); the slower profile constants above removed the cycle `[measured]`.
   (integer range 0..9960). The split across LNA (index 0..15), MIX (index 0..14) and the VGA pin
   word follows the selected **Gain distribution** plan. Default **Auto** uses equal percentage
   for manual gain (nearest entries to the same percentage of each stage's own maximum, VGA exact
-  remainder) and Front-end cap 75% for ADS-B SAGC. The stage readback percentages therefore stay aligned
+  remainder) and LNA-first for ADS-B SAGC. The stage readback percentages therefore stay aligned
   under Default/Auto while total gain is linear in dB.
 - **Gain distribution** dropdown (Wide view, WebAPI `gainDistribution` 0..12): Auto, Equal
   percentage, Equal dB share, Equal step index, Front-end cap 75/50/25 %, and all six stage
@@ -1333,9 +1333,12 @@ maximum LNA/MIX gain is not optimal on this R820T front end. Its nominal stage t
 do not describe the actual 1090 MHz front-end response, and the original ADS-B gain
 distribution produced materially worse ADS-B statistics than Front-end cap 75%.
 
-**Decision:** the ADS-B portion of `Auto` now resolves to `RTL_SDR_GAIN_DIST_CAP_75`
-(Front-end cap 75%); non-ADS-B plans and manual gain remain Equal percentage. The GUI
-label/tooltip, Swagger description and readme were updated to match.
+**Decision reverted:** the temporary change making the ADS-B portion of `Auto` resolve to
+`RTL_SDR_GAIN_DIST_CAP_75` was reverted after the §21.1 check showed that cap 75% and
+Equal percentage are the same stage split at the tested 67.3 dB target and that the
+apparent ranking was dominated by traffic noise. Auto remains LNA-first for ADS-B and
+Equal percentage for everything else; the GUI label/tooltip, Swagger and readme match.
+No unproven gain-distribution default is being kept.
 
 ### 21.1 Correction and manual front-end-fraction search (2026-12-22)
 
