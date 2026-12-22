@@ -140,8 +140,12 @@ settled by an AGC as well as manual values `[code]`.
   if both are on) `[code]`.
 - **SAGC off**: the GUI toggle freezes the last stage values into the manual settings (`rtlAgc`
   word for VGA) `[code]`.
-- **Main Gain slider with SAGC on**: the slider is locked because SAGC owns the ladder position.
-  Outside SAGC, moving it moves all three stages in tandem `[code]`.
+- **Main Gain slider with SAGC on**: locked for the RMS-target profiles (SAGC owns the ladder
+  position). For the ADS-B clip-guard profile 5 it remains enabled as a controlled override/
+  reseed: moving it jumps the SAGC gain to that ladder position, writes only stages that are
+  not owned by a hardware AGC, clears the latched clip-guard hold, and then holds the new gain
+  until clipping/peak guard requires another backoff. Outside SAGC, moving it moves all three
+  stages in tandem `[code]`.
 - **Total gain row**: sums the live LNA + MIX + active VGA stage gains in dB using the reference
   tables, choosing the VGA pin-word curve in pin mode and the VGA code table in code mode; `~`
   prefixes the value when a hardware AGC owns a stage whose internal gain has not been measured.
@@ -187,8 +191,12 @@ settled by an AGC as well as manual values `[code]`.
   1164 -> 1650..1710 with peaks reaching -0.1 dBFS, then returning to profile 5 backed off
   and held 1006. A controlled reseed works: SAGC off, set fixed VGA word 1800 (peak -0.9
   dBFS), then SAGC on/profile 5 -> immediately backed off to 1164 and held it flat (no
-  rebound). Manual VGA/gain reseed followed by SAGC on is therefore the reliable way to
-  restart the latched gain upward; a value already below the guard is held unchanged.
+  rebound). A controlled reseed from the UI/API is now direct: while profile 5 is active, the
+  main Gain slider remains enabled and moving it overrides/reseeds the SAGC gain (WebAPI
+  `gain` follows the same path); it writes only stages not owned by hardware AGCs and resets
+  the clip-guard latch. Tested with both AGCs on (R05/R07 AGC bits kept, gain override
+  340 -> word -230 held, 360 -> word 641 held, 380 -> word 1427 then guard-backed off to
+  1074 and held). SAGC off/on, reselecting profile 5, and Stop/Start still behave as above.
 - **`agcMode` enum**: code values are `0` off, `1` Software AGC, `2` Software AGC + 50 % VGA
   centring, `3` auto sweep, `4` ADS-B slow VGA, `5` Software AGC pin-only (the GUI SAGC toggle
   writes `5`).
@@ -1149,8 +1157,8 @@ The earlier SDRangel-side teardown changes remain in place:
   `shutdownControl()`; queued control lambdas/timers refuse to run when stopping.
 
 Verification of the installed pair at that stage (`rtlsdr.dll` `7336E1F9...`,
-`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `F8BD6436...` carries the
-hold-only ADS-B clip guard, verified separately):
+`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `57F62A58...` carries the
+hold-only ADS-B clip guard and main-slider SAGC override, verified separately):
 - SDRangel at 1090 MHz / 2.4 MS/s decoded ADS-B immediately: 620 ADS-B / 876 Mode-S
   frames in ~12 s, and repeated stop/start cycles left the process alive with no new crash
   dump and ADS-B frames still decoding (one rapid back-to-back start did not reach running
@@ -1189,7 +1197,7 @@ A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
 available, run a same-placement, same-ambient A/B comparison between the pre-fix pair
 (`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the final fixed pair
-(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `F8BD6436BED4...`) at the same ADS-B
+(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `57F62A5881B0...`) at the same ADS-B
 configuration, logging enclosure/ambient temperature and `-9`/async errors every 30 s, with
 a safety stop and full cool-down between runs. No build should be deliberately driven to a
 heat-up; the protocol and results table are in that file.

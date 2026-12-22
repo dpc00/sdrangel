@@ -78,6 +78,7 @@ public:
     int getSwAgcAppliedWord() const;
     int getSwAgcOutput() const;
     float getSwAgcOutputDb() const;
+    void requestSwAgcGainOverride(float gainDb);
     void requestAgcGainProbe();
     int getAgcProbeState() const;
     int getAgcProbeLnaDbTenths() const;

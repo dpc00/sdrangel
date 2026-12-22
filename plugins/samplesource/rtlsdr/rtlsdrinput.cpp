@@ -1143,7 +1143,12 @@ int RTLSDRInput::webapiSettingsPutPatch(
     if (keys.contains("gain"))
     {
         if (rawOk) {
-            if (!(settings.m_swAgc && !settings.m_agc)) {
+            if (settings.m_swAgc && !settings.m_agc) {
+                if (settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB) {
+                    const int pos = rtlSdrAgcLadderPosForGain(settings.m_gain);
+                    requestSwAgcGainOverride((float) pos * kRtlSdrAgcLadderStepDb);
+                }
+            } else {
                 int lnaIdx = 0, mixIdx = 0, vgaWord = 0;
                 rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord);
                 if (!keys.contains("lnaGain")) settings.m_lnaGain = lnaIdx;
@@ -1692,6 +1697,7 @@ int RTLSDRInput::getSwAgcMixApplied() const { return m_rtlSDRThread ? m_rtlSDRTh
 int RTLSDRInput::getSwAgcAppliedWord() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcAppliedWord() : -99999; }
 int RTLSDRInput::getSwAgcOutput() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcOutput() : -99999; }
 float RTLSDRInput::getSwAgcOutputDb() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcGainDb() : -1.0f; }
+void RTLSDRInput::requestSwAgcGainOverride(float gainDb) { if (m_rtlSDRThread) m_rtlSDRThread->requestSwAgcGainOverride(gainDb); }
 void RTLSDRInput::requestAgcGainProbe() { if (m_rtlSDRThread) m_rtlSDRThread->requestAgcGainProbe(); }
 int RTLSDRInput::getAgcProbeState() const { return m_rtlSDRThread ? m_rtlSDRThread->agcProbeState() : 0; }
 int RTLSDRInput::getAgcProbeLnaDbTenths() const { return m_rtlSDRThread ? m_rtlSDRThread->agcProbeLnaDbTenths() : -99999; }

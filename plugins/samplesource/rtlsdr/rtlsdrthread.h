@@ -105,6 +105,7 @@ public:
     int swAgcMixApplied() const { return m_swAgcMixApplied.load(); }
     int swAgcAppliedWord() const { return m_swAgcApplied.load(); }
     bool swAgcActive() const { return m_swAgcActive.load(); }
+    void requestSwAgcGainOverride(float gainDb);
     // Software AGC loop output command before/independent of the verified pin readback.
     int swAgcOutput() const { return m_swAgcValue.load(); }
     float swAgcGainDb() const { return m_swAgcGainDb.load(); } // floating-point SAGC output gain in dB
@@ -338,6 +339,8 @@ private:
     std::atomic<int> m_swAgcMixApplied{-1};
     std::atomic<int> m_swAgcTargetTenths{-100}; // target in tenths of dBFS (-600..0)
     std::atomic<int> m_swAgcProfile{0};
+    std::atomic<bool> m_swAgcGainOverridePending{false};
+    std::atomic<float> m_swAgcGainOverrideDb{0.0f};
     std::atomic<int> m_swAgcApplied{0};
     std::atomic<bool> m_swAgcApplyPending{false};
     float m_swAgcRmsSmooth{-120.0f};

@@ -2260,6 +2260,12 @@ bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, bool live)
     return live ? swAgcApplyValueFast(val) : swAgcApplyValue(val);
 }
 
+void RTLSDRThread::requestSwAgcGainOverride(float gainDb)
+{
+    m_swAgcGainOverrideDb.store(qBound(0.0f, gainDb, kRtlSdrAgcMaxDb));
+    m_swAgcGainOverridePending.store(true);
+}
+
 bool RTLSDRThread::swAgcStart()
 {
     if (!r82xxRawApi().available() || controlFaulted() || m_stopping.load()) {
@@ -2355,7 +2361,15 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     const float slopeDbPerPct = kRtlSdrAgcStepDb;
 
     float newGainDb = currentGainDb;
-    if (adsbClipGuard) {
+    if (m_swAgcGainOverridePending.exchange(false)) {
+        // Main Gain slider override / controlled reseed: jump to the requested SAGC gain and
+        // clear any latched clip-guard hold. Hardware AGC stages stay under their own control
+        // because swAgcApplyStages() below only writes manual stages.
+        newGainDb = qBound(0.0f, m_swAgcGainOverrideDb.load(), kRtlSdrAgcMaxDb);
+        if (adsbClipGuard) {
+            m_adsbClipGuard.reset();
+        }
+    } else if (adsbClipGuard) {
         const float newPct = m_adsbClipGuard.apply(pct, slopeDbPerPct, clipPct, peakDb,
                                                    prof.clipBackoffDb,
                                                    [&](float p) { return totalDbAtPct(p); });

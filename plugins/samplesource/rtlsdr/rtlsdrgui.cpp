@@ -933,7 +933,12 @@ void RTLSDRGui::displayGains()
         ui->gain->setMaximum(kRtlSdrAgcLadderSize - 1);
         ui->gain->setSingleStep(1);    // 0.01 dB
         ui->gain->setPageStep(100);    // 1.00 dB
-        ui->gain->setEnabled(!m_settings.m_swAgc);
+        const bool clipGuardOverride = m_settings.m_swAgc
+                && m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB;
+        ui->gain->setEnabled(!m_settings.m_swAgc || clipGuardOverride);
+        ui->gain->setToolTip(clipGuardOverride
+                ? tr("ADS-B clip guard active: moving the main Gain slider overrides/reseeds the SAGC VGA gain and resets the latched backoff; hardware AGC stages stay in control.")
+                : tr("Tuner gain ladder. With SAGC active the loop owns the gain."));
         ui->gain->setValue(pos);
         return;
     }
@@ -1138,6 +1143,20 @@ void RTLSDRGui::applyGainStaircase(int pos)
 
     int gain = 0, lna = 0, mix = 0, vgaWord = 0;
     if (m_settings.m_swAgc) {
+        if (m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
+                && pos >= 0 && pos < kRtlSdrAgcLadderSize) {
+            // ADS-B clip guard is a latched hold-only profile: the main Gain slider stays
+            // active as a controlled override/reseed of the SAGC gain. Hardware AGC stages
+            // remain under their own control because the SAGC apply path skips them.
+            const float gainDb = s_ladderPosDb(pos);
+            ui->gainText->setText(tr("%1 dB").arg(gainDb, 0, 'f', 2));
+            m_settings.m_gain = rtlSdrAgcLadderGainTenths(pos);
+            m_regEditHold.restart();
+            if (m_sampleSource) {
+                m_sampleSource->requestSwAgcGainOverride(gainDb);
+            }
+            return;
+        }
         displayGains(); // SAGC owns the VGA pin; manual LNA/MIX edits are ignored while on
         return;
     }
