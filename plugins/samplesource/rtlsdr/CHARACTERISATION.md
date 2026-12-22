@@ -1162,9 +1162,9 @@ The earlier SDRangel-side teardown changes remain in place:
   `shutdownControl()`; queued control lambdas/timers refuse to run when stopping.
 
 Verification of the installed pair at that stage (`rtlsdr.dll` `7336E1F9...`,
-`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `4741CD82...` carries the
-hold-only ADS-B clip guard, main-slider SAGC override and compact rotary-knob stage rows,
-verified separately):
+`inputrtlsdr.dll` `A92CB325...`; later `inputrtlsdr.dll` `5E993F0B...` carries the
+hold-only ADS-B clip guard, main-slider SAGC override and compact 24x24 rotary-knob stage
+rows (with DialPopup like NFM), verified separately):
 - SDRangel at 1090 MHz / 2.4 MS/s decoded ADS-B immediately: 620 ADS-B / 876 Mode-S
   frames in ~12 s, and repeated stop/start cycles left the process alive with no new crash
   dump and ADS-B frames still decoding (one rapid back-to-back start did not reach running
@@ -1205,7 +1205,7 @@ A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
 available, run a same-placement, same-ambient A/B comparison between the pre-fix pair
 (`rtlsdr.dll` `234933402CEA...` + `inputrtlsdr.dll` `B78996917444...`) and the final fixed pair
-(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `4741CD82F103...`) at the same ADS-B
+(`rtlsdr.dll` `7336E1F98CB3...` + `inputrtlsdr.dll` `5E993F0B2062...`) at the same ADS-B
 configuration, logging enclosure/ambient temperature and `-9`/async errors every 30 s, with
 a safety stop and full cool-down between runs. No build should be deliberately driven to a
 heat-up; the protocol and results table are in that file.

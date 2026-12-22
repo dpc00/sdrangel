@@ -62,6 +62,7 @@
 
 #include "ui_rtlsdrgui.h"
 #include "gui/messagedialog.h"
+#include "gui/dialpopup.h"
 #include "gui/colormapper.h"
 #include "gui/glspectrum.h"
 #include "mainspectrum/mainspectrumgui.h"
@@ -678,6 +679,7 @@ RTLSDRGui::RTLSDRGui(DeviceUISet *deviceUISet, QWidget* parent) :
         host->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
     }
     setupRegisterPanel();
+    DialPopup::addPopupsToChildDials(this);
     sizeToContents();
     getContents()->setStyleSheet("#RTLSDRGui { background-color: rgb(64, 64, 64); }");
     m_helpURL = "plugins/samplesource/rtlsdr/readme.md";
@@ -1865,10 +1867,8 @@ void RTLSDRGui::setupRegisterPanel()
         (*dial)->setRange(0, 100);
         (*dial)->setValue(value);
         (*dial)->setSingleStep(1);
-        (*dial)->setPageStep(10);
-        (*dial)->setWrapping(false);
-        (*dial)->setNotchesVisible(false);
-        (*dial)->setFixedSize(34, 34);
+        (*dial)->setPageStep(1);
+        (*dial)->setFixedSize(24, 24);
         (*dial)->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         hl->addWidget(*dial, 0, Qt::AlignVCenter);
         const int checkWidth = 50;
