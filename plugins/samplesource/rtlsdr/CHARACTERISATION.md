@@ -1352,12 +1352,19 @@ Equal step index at 12.16 frames/s (LNA 10 / MIX 9, about 72.5% front-end share)
 Auto/LNA-first (about 100% front-end share) was still clearly lower in the
 interleaved comparison.
 
-Manual front-end-fraction testing was started by switching SAGC off and writing
+Manual front-end-fraction testing was performed by switching SAGC off and writing
 explicit LNA/MIX indices and the VGA pin word for a constant 67.3 dB total gain.
 The first pass covered front-end fractions from 50% to 90%: 50% and 60% were low,
-66% was moderate, 72.5% was highest in that pass, and 75%/82.5% were lower, with
-90% recovering somewhat; however airliner traffic collapsed during the middle of
-the pass (0.4-1 frames/s), so the pass is not conclusive and the binary search must
-be repeated while active aircraft are present. The live setting was restored to
-SAGC ADS-B clip-guard with distribution 4 (currently resolving to equal-percentage
-stage split at the 67.3 dB seed). No final numerical cap optimum is claimed yet.
+66% was moderate, and the 72.5-90% region was higher but disturbed by traffic loss.
+
+A second run used interleaved complete cycles while aircraft were present, testing
+the discrete front-end splits around the suspected peak: 66% (LNA9/MIX8), 70%
+(LNA9/MIX9), 72.5% (LNA10/MIX9), 75% (LNA10/MIX10), and 77.5% (LNA11/MIX10). Nine
+cycles produced similar ADS-B frame rates in the 70-77.5% region; the best observed
+means were 75% at about 6.4 frames/s, 70% at 6.2, and 77.5% at 6.15, while 72.5%
+and 66% were slightly lower. The margin between the 70-77.5% discrete splits is
+within traffic-driven run-to-run variation, so the data supports a broad sweet band
+around 75% (roughly LNA 9..11 / MIX 9..10) rather than a statistically unique exact
+percentage. The 50-60% and 82.5-90% regions were lower in the earlier pass. The live
+setting was restored to Auto (original LNA-first default) after the run; no exact
+fraction is being declared certain.
