@@ -71,9 +71,6 @@ private:
     void applyGainStaircase(int pos);
     void updateRegisterReadback();
     void updateSwAgcReadback();
-    QSlider *m_sLnaGain = nullptr;
-    QSlider *m_sMixGain = nullptr;
-    QSlider *m_sVgaCode = nullptr;
     QSlider *m_sLnaVthHigh = nullptr;
     QSlider *m_sLnaVthLow = nullptr;
     QSlider *m_sMixVthHigh = nullptr;
