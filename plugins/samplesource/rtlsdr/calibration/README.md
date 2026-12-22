@@ -34,7 +34,10 @@ subtraction. A single fixed "10 dB loss" correction is wrong when the LNA is on.
 
 1. Open the spectrum calibration dialog from the **Cal** button on the main spectrum.
 2. Choose **Import calibrated points from .csv** and select the file for the mode the
-   Ham It Up switch is currently in.
+   Ham It Up switch is currently in. The file dialog starts in
+   `QStandardPaths::AppDataLocation` — on this Windows installation
+   `C:\Users\donal\AppData\Roaming\f4exb\SDRangel`. Copies of the four CSVs are placed
+   there so they appear directly in the dialog; the originals stay in this directory.
 3. Turn spectrum calibration on (**Cal**).
 4. Set the calibration interpolation to **Log** (dB-linear). The CSV values are dB
    gains; the default **Linear** setting interpolates in linear power and is slightly
