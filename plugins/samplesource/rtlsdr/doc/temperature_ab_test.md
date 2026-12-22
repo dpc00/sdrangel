@@ -29,8 +29,10 @@ quite uncomfortable before. Follow-up caveat: the user then reported that the de
 and suspected that the flu had decreased their sensitivity to heat. These are subjective
 touch reports from the same observer who earlier reported flu-like symptoms and said their
 heat perception was flawed; the later "hot" report also means the hand estimate cannot be
-used in either direction to conclude a thermal improvement. They are recorded as
-unreliable qualitative field notes, not measured evidence, and do not replace the
+used in either direction to conclude a thermal improvement. Later still the user reported
+that the device temperature was down and it was **not too hot to touch** — the opposite
+touch report from a short time earlier. These inconsistent touch observations are recorded
+as unreliable qualitative field notes, not measured evidence, and do not replace the
 probe/IR-camera A/B measurement (or a USB power-meter electrical-load comparison) with a
 logged ambient/operating point. Stop and unplug if the device feels hot.
 
@@ -76,7 +78,7 @@ pre-fix build under identical RF, gain, ambient and USB conditions.
 
 | Date | Build (hashes) | Duration | Ambient | Start temp | 5 min | 15 min | 30 min | Max temp | Log errors | Frames/s | Notes |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | first touch observation invalidated (observer reported flu-like symptoms / flawed heat perception); later report after teardown fix: not "too hot to touch"; later full-tilt hand estimate ~0.5-0.9 of usual peak, felt better than the earlier uncomfortable runs, but then user reported it was hot and suspected flu reduced heat sensitivity (hand reports unreliable both ways); objective probe still needed |
+| 2026-12-21 | fixed | several hours | n/a | n/a | n/a | n/a | n/a | not measured | 0 in 24 s check | 13.5 ADS-B/s in 24 s check | first touch observation invalidated (observer reported flu-like symptoms / flawed heat perception); later report after teardown fix: not "too hot to touch"; later full-tilt hand estimate ~0.5-0.9 of usual peak, felt better than the earlier uncomfortable runs, but then user reported it was hot and suspected flu reduced heat sensitivity, then later reported it was down/not too hot to touch (inconsistent touch reports; unreliable both ways); objective probe still needed |
 | | | | | | | | | | | | |
 
 ## Notes to keep

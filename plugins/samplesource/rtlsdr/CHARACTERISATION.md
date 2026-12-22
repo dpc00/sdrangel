@@ -1189,9 +1189,11 @@ full-tilt ADS-B run the user estimated by hand that it was at roughly 0.5-0.9 of
 peak temperature and said it was better, having been quite uncomfortable before. Both are
 subjective touch reports from an observer who had earlier reported flu-like symptoms and
 flawed heat perception. The user then reported that the device was hot and suspected the
-flu had decreased their sensitivity to heat, so the hand estimate is unreliable in either
-direction. They are recorded as qualitative field notes only (stop and unplug if hot),
-pending the probe/IR-camera A/B test or a USB power-meter electrical-load comparison.
+flu had decreased their sensitivity to heat, and later reported that its temperature was
+down and it was not too hot to touch — opposite touch reports within a short period. The
+hand estimate and touch reports are therefore unreliable in either direction. They are
+recorded as qualitative field notes only (stop and unplug if hot), pending the
+probe/IR-camera A/B test or a USB power-meter electrical-load comparison.
 
 A dedicated report and test plan is kept in
 [`doc/temperature_ab_test.md`](doc/temperature_ab_test.md). When a temperature probe is
