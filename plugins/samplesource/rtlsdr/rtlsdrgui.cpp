@@ -1884,13 +1884,13 @@ void RTLSDRGui::setupRegisterPanel()
             checkLayout->addWidget(*cb, 0, Qt::AlignLeft | Qt::AlignVCenter);
         }
         hl->addWidget(checkHolder, 0, Qt::AlignVCenter);
+        hl->addStretch(1);
         *rb = new QLabel(QStringLiteral("--"), rowWidget);
         QFont mono(QStringLiteral("Liberation Mono"), 8);
         (*rb)->setFont(mono);
         (*rb)->setFixedWidth(QFontMetrics(mono).horizontalAdvance(QStringLiteral("000000000000000000")));
-        (*rb)->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        (*rb)->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         hl->addWidget(*rb, 0, Qt::AlignVCenter);
-        hl->addStretch(1);
         grid->addWidget(rowWidget, row, 0, 1, 5);
         row++;
     };
@@ -2153,13 +2153,21 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboAgcClock->setCurrentIndex(qBound(0, m_settings.m_agcClock, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1));
     m_comboAgcClock->setFixedHeight(21);
     m_comboAgcClock->setToolTip(tr("R820T internal LNA/MIX hardware AGC update clock (R1A[5:4], write-only): 1 kHz, 250 Hz or 60 Hz. Librtlsdr initialises this to 60 Hz for SDR/digital-TV mode; a faster clock may shorten the hardware AGC catch-up after it has been disabled. Affects only the built-in LNA AGC and MIX AGC loops, not SAGC or DAGC."));
-    grid->addWidget(m_comboAgcClock, row, 1, 1, 2);
-    m_rbAgcClock = new QLabel(QStringLiteral("--"), box);
-    m_rbAgcClock->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
-    m_rbAgcClock->setFixedWidth(104);
-    m_rbAgcClock->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_rbAgcClock->setToolTip(tr("Selected internal AGC clock (R1A[5:4]). R1A is write-only on the R820T read path, so this follows the setting."));
-    grid->addWidget(m_rbAgcClock, row, 4);
+    {
+        QWidget *clockRow = new QWidget(box);
+        QHBoxLayout *clockLayout = new QHBoxLayout(clockRow);
+        clockLayout->setContentsMargins(0, 0, 0, 0);
+        clockLayout->setSpacing(6);
+        clockLayout->addWidget(m_comboAgcClock, 0, Qt::AlignVCenter);
+        m_rbAgcClock = new QLabel(QStringLiteral("--"), clockRow);
+        m_rbAgcClock->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
+        m_rbAgcClock->setFixedWidth(48);
+        m_rbAgcClock->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        m_rbAgcClock->setToolTip(tr("Selected internal AGC clock (R1A[5:4], write-only)."));
+        clockLayout->addWidget(m_rbAgcClock, 0, Qt::AlignVCenter);
+        clockLayout->addStretch(1);
+        grid->addWidget(clockRow, row, 1, 1, 4);
+    }
     row++;
     connect(m_comboAgcClock, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_agcClock = qBound(0, idx, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1);
