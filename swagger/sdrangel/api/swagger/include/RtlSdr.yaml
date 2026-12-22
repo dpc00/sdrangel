@@ -90,8 +90,8 @@ RtlSdrSettings:
     gainDistribution:
       type: integer
       description: >
-        Gain-distribution plan used by SAGC and the manual gain ladder: 0 Auto (ADS-B: LNA-first;
-        all other profiles and manual gain: equal percentage), 1 equal percentage, 2 equal dB,
+        Gain-distribution plan used by SAGC and the manual gain ladder: 0 Auto (ADS-B: front-end
+        capped at 75%; all other profiles and manual gain: equal percentage), 1 equal percentage, 2 equal dB,
         3 equal step index, 4 LNA/MIX capped at 75 %, 5 capped at 50 %, 6 capped at 25 %,
         7 LNA then MIX then VGA (max sensitivity), 8 LNA then VGA then MIX,
         9 MIX then LNA then VGA, 10 MIX then VGA then LNA, 11 VGA then LNA then MIX,

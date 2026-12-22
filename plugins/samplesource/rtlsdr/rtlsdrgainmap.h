@@ -68,7 +68,8 @@ static constexpr float kRtlSdrVgaMaxDb = 50.0f;
 // Gain-distribution plans. The SAGC and manual ladder choose a total target gain in dB and
 // then split it across the three R820T stages according to the selected plan. Every pure
 // stage priority (all six permutations of LNA, MIX, VGA) is available, plus equal-percentage
-// and equal-dB sharing. AUTO uses LNA-first for the ADS-B profile (weak-pulse sensitivity) and
+// and equal-dB sharing. AUTO uses front-end cap 75% for the ADS-B profile (best measured
+// ADS-B decode statistics on the R820T hardware; see CHARACTERISATION.md section 21) and
 // equal-percentage for everything else and for the manual gain control.
 typedef enum {
     RTL_SDR_GAIN_DIST_AUTO = 0,
@@ -90,7 +91,7 @@ typedef enum {
 static inline int rtlSdrEffectiveGainDist(int dist, bool adsbProfile)
 {
     if (dist == RTL_SDR_GAIN_DIST_AUTO) {
-        return adsbProfile ? RTL_SDR_GAIN_DIST_LNA_MIX_VGA : RTL_SDR_GAIN_DIST_EQUAL_PERCENT;
+        return adsbProfile ? RTL_SDR_GAIN_DIST_CAP_75 : RTL_SDR_GAIN_DIST_EQUAL_PERCENT;
     }
     if (dist < RTL_SDR_GAIN_DIST_AUTO || dist >= RTL_SDR_GAIN_DIST_COUNT) {
         return RTL_SDR_GAIN_DIST_EQUAL_PERCENT;

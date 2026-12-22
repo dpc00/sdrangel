@@ -1832,7 +1832,7 @@ void RTLSDRGui::setupRegisterPanel()
     // SAGC / manual-ladder stage allocation plan.
     feGrid->addWidget(new QLabel(tr("Gain distribution"), feBox), 3, 0);
     m_comboGainDistribution = new QComboBox(feBox);
-    m_comboGainDistribution->addItem(tr("Auto (ADS-B LNA-first; else equal %)"));
+    m_comboGainDistribution->addItem(tr("Auto (ADS-B cap 75%; else equal %)"));
     m_comboGainDistribution->addItem(tr("Equal percentage"));
     m_comboGainDistribution->addItem(tr("Equal dB share"));
     m_comboGainDistribution->addItem(tr("Equal step index"));
@@ -1847,7 +1847,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboGainDistribution->addItem(tr("VGA > MIX > LNA (max headroom)"));
     m_comboGainDistribution->setCurrentIndex(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
             m_settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
-    m_comboGainDistribution->setToolTip(tr("How SAGC / manual total gain is split across LNA, MIX and VGA. Auto: LNA-first for ADS-B, equal percentage otherwise. Hardware AGC stages stay under the tuner's control."));
+    m_comboGainDistribution->setToolTip(tr("How SAGC / manual total gain is split across LNA, MIX and VGA. Auto: front-end cap 75% for ADS-B, equal percentage otherwise. Hardware AGC stages stay under the tuner's control."));
     feGrid->addWidget(m_comboGainDistribution, 3, 1, 1, 2);
     connect(m_comboGainDistribution, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_gainDistribution = idx;
