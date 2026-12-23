@@ -2221,36 +2221,40 @@ bool RTLSDRThread::swAgcApplyValueFast(int val)
 
 bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, bool live)
 {
-    // Always double-check the chip's actual LNA/MIX mode bits and manual indices. Cached
-    // applied values are not proof of hardware state: a hardware AGC owns its stage while
-    // enabled, and switching it back off leaves old manual index bits in R05/R07 until SAGC
-    // writes them again. Reading the block here catches that and any external register change.
-    uint8_t block[16];
-    if (!r82xxReadBlock(m_dev, block)) {
-        return false;
-    }
-
-    // LNA/MIX manual mode is R05[4]=1 / R07[4]=0. If a hardware AGC is switched on for a
-    // stage, leave that stage's index alone and let the hardware AGC loop own it; SAGC only
-    // sets the stages that are in manual mode.
-    R82xxRegValue writes[2];
-    int count = 0;
-    uint8_t r05 = block[0x05];
-    if ((r05 & 0x10) != 0) {
-        r05 = (uint8_t) ((r05 & ~0x0f) | (lna & 0x0f));
-        if (r05 != block[0x05]) writes[count++] = { 0x05, r05 };
-    }
-    uint8_t r07 = block[0x07];
-    if ((r07 & 0x10) == 0) {
-        r07 = (uint8_t) ((r07 & ~0x0f) | (mix & 0x0f));
-        if (r07 != block[0x07]) writes[count++] = { 0x07, r07 };
-    }
-    if (count > 0) {
-        if (!r82xxApplyRegs(m_dev, writes, count)) {
+    // The SAGC loop drives the VGA word on almost every step; reading the whole R82xx block
+    // and rewriting LNA/MIX on each step multiplied USB control transfers and made the I2C
+    // bridge fail under load. Only touch the front-end registers when their indices actually
+    // changed (or when starting/validating with live=false).
+    const bool stagesChanged = !live
+            || (lna != m_swAgcLnaApplied.load())
+            || (mix != m_swAgcMixApplied.load());
+    if (stagesChanged) {
+        uint8_t block[16];
+        if (!r82xxReadBlock(m_dev, block)) {
             return false;
         }
-        if ((block[0x05] & 0x10) != 0) m_reg05.store((int) r05);
-        if ((block[0x07] & 0x10) == 0) m_reg07.store((int) r07);
+        // LNA/MIX manual mode is R05[4]=1 / R07[4]=0. If a hardware AGC is switched on for a
+        // stage, leave that stage's index alone and let the hardware AGC loop own it; SAGC only
+        // sets the stages that are in manual mode.
+        R82xxRegValue writes[2];
+        int count = 0;
+        uint8_t r05 = block[0x05];
+        if ((r05 & 0x10) != 0) {
+            r05 = (uint8_t) ((r05 & ~0x0f) | (lna & 0x0f));
+            if (r05 != block[0x05]) writes[count++] = { 0x05, r05 };
+        }
+        uint8_t r07 = block[0x07];
+        if ((r07 & 0x10) == 0) {
+            r07 = (uint8_t) ((r07 & ~0x0f) | (mix & 0x0f));
+            if (r07 != block[0x07]) writes[count++] = { 0x07, r07 };
+        }
+        if (count > 0) {
+            if (!r82xxApplyRegs(m_dev, writes, count)) {
+                return false;
+            }
+            if ((block[0x05] & 0x10) != 0) m_reg05.store((int) r05);
+            if ((block[0x07] & 0x10) == 0) m_reg07.store((int) r07);
+        }
     }
     return live ? swAgcApplyValueFast(val) : swAgcApplyValue(val);
 }
@@ -2315,8 +2319,6 @@ bool RTLSDRThread::swAgcStart()
     m_swAgcStepPeakDb = -120.0f;
     m_swAgcStepClipped = 0;
     m_swAgcStepSamples = 0;
-    m_swAgcStageVerifyPending.store(false);
-    m_swAgcStageVerifyCount.store(0);
     m_adsbClipGuard.reset();
     m_swAgcDriven.store(startWord);
     m_agcIfVal.store(startWord);
@@ -2406,21 +2408,11 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     // is where settings are applied and where transfers work. Coalesce pending writes so a
     // slow USB transfer cannot build up a queue of stale SAGC values. If the write fails,
     // applied values are left unchanged so the next step retries instead of losing it.
-    // Periodically re-read the chip's LNA/MIX mode bits and indices even when the SAGC target
-    // has not changed, so stale manual stages cannot persist after a hardware AGC handover.
-    if (m_swAgcActive.load()) {
-        const int verifyCount = m_swAgcStageVerifyCount.fetch_add(1) + 1;
-        if (verifyCount >= 10) {
-            m_swAgcStageVerifyCount.store(0);
-            m_swAgcStageVerifyPending.store(true);
-        }
-    }
-    const bool stageSyncNeeded = m_swAgcStageVerifyPending.load()
-                           || (lna != m_swAgcLnaApplied.load())
-                           || (mix != m_swAgcMixApplied.load());
-    const bool valueChanged = (vgaWord != m_swAgcApplied.load());
-    if (m_swAgcActive.load() && !m_stopping.load() && !controlFaulted()
-        && (stageSyncNeeded || valueChanged) && !m_swAgcApplyPending.exchange(true)) {
+    const bool stageChanged = (lna != m_swAgcLnaApplied.load())
+                           || (mix != m_swAgcMixApplied.load())
+                           || (vgaWord != m_swAgcApplied.load());
+    if (m_swAgcActive.load() && !m_stopping.load() && !controlFaulted() && stageChanged
+            && !m_swAgcApplyPending.exchange(true)) {
         QMetaObject::invokeMethod(m_controlContext, [this]() {
             m_swAgcApplyPending.store(false);
             if (!m_swAgcActive.load() || m_stopping.load() || controlFaulted()) {
@@ -2429,23 +2421,11 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
             const int l = m_swAgcLnaTarget.load();
             const int m = m_swAgcMixTarget.load();
             const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
-            const bool syncStages = m_swAgcStageVerifyPending.exchange(false)
-                    || (l != m_swAgcLnaApplied.load())
-                    || (m != m_swAgcMixApplied.load());
-            if (syncStages) {
+            if (l != m_swAgcLnaApplied.load() || m != m_swAgcMixApplied.load() || w != m_swAgcApplied.load()) {
                 if (swAgcApplyStages(l, m, w, true)) {
                     m_rawControlErrors.store(0);
                     m_swAgcLnaApplied.store(l);
                     m_swAgcMixApplied.store(m);
-                    m_swAgcApplied.store(w);
-                    m_agcIfVal.store(w);
-                    m_swAgcDriven.store(w);
-                } else {
-                    m_rawControlErrors.fetch_add(1);
-                }
-            } else if (w != m_swAgcApplied.load()) {
-                if (swAgcApplyValueFast(w)) {
-                    m_rawControlErrors.store(0);
                     m_swAgcApplied.store(w);
                     m_agcIfVal.store(w);
                     m_swAgcDriven.store(w);
@@ -3541,7 +3521,6 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     // until the gain slider changed it.
     if (rawOk && !controlFaulted() && m_swAgcActive.load()
             && (settingsKeys.contains("lnaGainMode") || settingsKeys.contains("mixGainMode") || force)) {
-        m_swAgcStageVerifyPending.store(true);
         const int l = m_swAgcLnaTarget.load();
         const int m = m_swAgcMixTarget.load();
         const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
@@ -3551,7 +3530,6 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
             m_swAgcApplied.store(w);
             m_agcIfVal.store(w);
             m_swAgcDriven.store(w);
-            m_swAgcStageVerifyPending.store(false);
         } else {
             m_rawControlErrors.fetch_add(1);
         }

@@ -415,16 +415,17 @@ bool RTLSDRInput::start()
             // close/reopen before streaming again.
             m_deviceNeedsReopen = true;
             m_devLostElapsed.start();
-            // Do NOT start streaming again automatically after a USB error. A failed or
-            // hot dongle must stay stopped until the operator checks it and presses Run.
-            m_autoRestart = false;
-            m_restartAttempts = 0;
+            m_autoRestart = true; // resume streaming once the device is back
+            if (m_workerElapsed.isValid() && (m_workerElapsed.elapsed() > m_restartResetMs)) {
+                m_restartAttempts = 0; // streaming had settled before this glitch
+            }
         }
         m_deviceAPI->stopDeviceEngine();
         if (m_guiMessageQueue) {
             m_guiMessageQueue->push(MsgStartStop::create(false));
         }
-        qWarning("RTLSDRInput: streaming stopped after a USB error; left stopped for operator check");
+        qWarning("RTLSDRInput: streaming stopped after a USB error; scheduling automatic recovery");
+        scheduleRestart();
     });
     // connect deleteLater after the handler above so the handler runs first and
     // clears m_rtlSDRThread while the object is still alive
@@ -555,7 +556,8 @@ void RTLSDRInput::checkDeviceResponsive()
         m_running = false;
         m_deviceNeedsReopen = true;
         m_devLostElapsed.start();
-        m_autoRestart = false; // do not probe a device that is not responding
+        m_autoRestart = true; // schedule a bounded reopen/recovery attempt
+        m_restartAttempts = 0;
     }
 
     qCritical("RTLSDRInput::checkDeviceResponsive: %d control transfer(s) failed, the device is not responding", errors);
@@ -578,6 +580,10 @@ void RTLSDRInput::checkDeviceResponsive()
             new DSPAcquisitionError(QStringLiteral("RTL-SDR device is not responding. Press Reload, or replug the device, then Run."))
         );
     }
+
+    // Keep trying in the background with the bounded device-present check; a user Stop
+    // still cancels this immediately.
+    scheduleRestart();
 }
 
 void RTLSDRInput::closeDevice()
