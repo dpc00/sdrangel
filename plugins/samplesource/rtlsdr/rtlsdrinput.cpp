@@ -374,6 +374,10 @@ bool RTLSDRInput::start()
         closeDevice();
 
         if (!openDevice()) {
+            if (!m_autoRestart) {
+                m_autoRestart = true;
+                scheduleRestart();
+            }
             return false;
         }
 
@@ -386,6 +390,10 @@ bool RTLSDRInput::start()
         // reopen attempt failed). A Reload or Run must retry the open instead
         // of permanently returning "cannot start sample source".
         if (!openDevice()) {
+            if (!m_autoRestart) {
+                m_autoRestart = true;
+                scheduleRestart();
+            }
             return false;
         }
         m_deviceNeedsReopen = false;

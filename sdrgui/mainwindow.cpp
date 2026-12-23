@@ -3592,6 +3592,9 @@ void MainWindow::sampleSourceChange(int deviceSetIndex, int newDeviceIndex, Work
     {
         qDebug("MainWindow::sampleSourceChange: deviceSet %d workspace: %d", deviceSetIndex, workspace->getIndex());
         DeviceUISet *deviceUISet = m_deviceUIs[deviceSetIndex];
+        const DeviceAPI::EngineState previousState = deviceUISet->m_deviceAPI->state();
+        const bool restartAfterReload = (previousState == DeviceAPI::StRunning)
+                || (previousState == DeviceAPI::StError);
         // Match the physical device, not its description: a device that could not be
         // opened keeps the generic description, and the serial keeps two identical
         // dongles apart.
@@ -3640,6 +3643,13 @@ void MainWindow::sampleSourceChange(int deviceSetIndex, int newDeviceIndex, Work
             this,
             [this, workspace, deviceSetIndex](int channelPluginIndex){ this->channelAddClicked(workspace, deviceSetIndex, channelPluginIndex); }
         );
+
+        // A reload is also the operator's recovery action. If the source was running
+        // or had failed to start, start it again through the same engine path used by
+        // the Run button; the RTL-SDR plugin retries opening/recovery as needed.
+        if (restartAfterReload) {
+            ChannelWebAPIUtils::run(deviceSetIndex);
+        }
     }
 }
 
