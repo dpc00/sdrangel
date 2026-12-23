@@ -1458,4 +1458,3 @@ add a single whole-chain constant if absolute dBm rather than relative input-ref
 levels are wanted. Limits: calibration applies only to the spectrum display, and
 SDRangel applies one shift selected from the displayed centre frequency across the
 whole span, not a bin-by-bin curve.
-
