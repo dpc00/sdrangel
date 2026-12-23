@@ -3217,16 +3217,12 @@ ADSBDemodGUI::ADSBDemodGUI(PluginAPI* pluginAPI, DeviceUISet *deviceUISet, Baseb
     ui->ic->setText("IC");
 
     // The table is a view of the aircraft; sorting and filtering happen in the proxy.
-    // Sorting uses the raw cell values, so formatted numbers still sort numerically.
-    // Do not dynamically re-sort on every cell update: live values such as RSSI change
-    // several times a second and would constantly shuffle the rows, making the table
-    // unreadable. Sorting happens when the user clicks a header, and that order holds
-    // while the cells update in place until the next header click.
+    // Sorting uses the raw cell values, so formatted numbers still sort numerically
     m_aircraftTableModel.setSettings(&m_settings);
     m_aircraftProxy = new ADSBAircraftSortProxy(this);
     m_aircraftProxy->setSourceModel(&m_aircraftTableModel);
     m_aircraftProxy->setSortRole(ADSBAircraftTableModel::SortRole);
-    m_aircraftProxy->setDynamicSortFilter(false);
+    m_aircraftProxy->setDynamicSortFilter(true);
     ui->adsbData->setModel(m_aircraftProxy);
     ui->adsbData->setItemDelegate(new FastItemDelegate(ui->adsbData));
     ui->channelPower->setFixedSize(
