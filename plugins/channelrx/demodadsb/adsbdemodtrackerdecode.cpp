@@ -1438,6 +1438,7 @@ void ADSBDemodTracker::handleADSB(
             {
                 int nacv = ((data[5] >> 3) & 0x7); // Navigation accuracy for velocity
 
+                aircraft->m_nacv = nacv;
                 aircraft->setCell(ADSB_COL_NACV, m_nacvStrings[nacv]);
             }
 
@@ -1654,6 +1655,9 @@ void ADSBDemodTracker::handleADSB(
                 };
                 QString silString = QString("%1 %2").arg(silStrings[sil]).arg(silSupplimentStrings[silSuppliment]);
 
+                aircraft->m_nacp = nacp;
+                aircraft->m_sil = sil;
+                aircraft->m_silSupplement = silSuppliment;
                 aircraft->setCell(ADSB_COL_NACP, nacpStrings[nacp]);
                 aircraft->setCell(ADSB_COL_SIL, silString);
 
@@ -1674,6 +1678,7 @@ void ADSBDemodTracker::handleADSB(
                         "> 150 m", "<= 150 m", "<= 45 m", "Reserved"
                     };
 
+                    aircraft->m_gva = gva;
                     aircraft->setCell(ADSB_COL_GVA, gvaStrings[gva]);
                     aircraft->setCell(ADSB_COL_NIC_BARO, nicBaro ? QChar(0x2713) : QChar(0x2717)); // Tick or cross
                 }
@@ -1688,6 +1693,7 @@ void ADSBDemodTracker::handleADSB(
                     aircraft->m_nicSupplementC = nicSupplementC;
                     aircraft->m_nicSupplementCValid = true;
 
+                    aircraft->m_nacv = nacv;
                     aircraft->setCell(ADSB_COL_NACV, m_nacvStrings[nacv]);
 
                     switch (lengthWidthCode)
@@ -2072,6 +2078,7 @@ void ADSBDemodTracker::handleADSB(
             break;
         }
         if (!maxSpeed.isEmpty()) {
+            aircraft->m_maxSpeed = replyInfo;
             aircraft->setCell(ADSB_COL_MAX_SPEED, maxSpeed);
         }
 
