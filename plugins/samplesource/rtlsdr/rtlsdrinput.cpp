@@ -426,6 +426,10 @@ bool RTLSDRInput::start()
             // Join the control thread before dropping the pointer; the worker also does
             // this at the end of run(), and it is idempotent.
             if (m_rtlSDRThread) {
+                const float lastGainDb = m_rtlSDRThread->swAgcGainDb();
+                if (m_rtlSDRThread->swAgcActive() && lastGainDb >= 0.0f) {
+                    m_settings.m_swAgcGainDb = lastGainDb;
+                }
                 m_rtlSDRThread->shutdownControl();
             }
             m_rtlSDRThread = nullptr;
@@ -659,6 +663,10 @@ void RTLSDRInput::stop()
 
 	if (m_rtlSDRThread)
 	{
+        const float lastGainDb = m_rtlSDRThread->swAgcGainDb();
+        if (m_rtlSDRThread->swAgcActive() && lastGainDb >= 0.0f) {
+            m_settings.m_swAgcGainDb = lastGainDb;
+        }
         // The read ended on a USB error before the queued finished() handler ran:
         // record it here, synchronously, so teardown does not close a dead handle.
         if (m_rtlSDRThread->errorExit() || m_rtlSDRThread->rawControlErrors() >= 4) {
@@ -676,7 +684,14 @@ void RTLSDRInput::stop()
 
 QByteArray RTLSDRInput::serialize() const
 {
-    return m_settings.serialize();
+    RTLSDRSettings settings = m_settings;
+    if (m_rtlSDRThread) {
+        const float lastGainDb = m_rtlSDRThread->swAgcGainDb();
+        if (m_rtlSDRThread->swAgcActive() && lastGainDb >= 0.0f) {
+            settings.m_swAgcGainDb = lastGainDb;
+        }
+    }
+    return settings.serialize();
 }
 
 bool RTLSDRInput::deserialize(const QByteArray& data)

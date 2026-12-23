@@ -155,6 +155,7 @@ RTLSDRThread::RTLSDRThread(rtlsdr_dev_t* dev, SampleSinkFifo* sampleFifo, Replay
 	m_replayBuffer(replayBuffer)
 {
     setObjectName("RTLSDR");
+    m_swAgcStartGainDb = settings.m_swAgcGainDb;
     for (int f = 0; f < kRtl2832AgcFieldCount; f++) {
         m_rtlAgcVal[f].store(-1);
     }
@@ -2291,9 +2292,22 @@ bool RTLSDRThread::swAgcStart()
     }
     // Start exactly at the current hardware stages so enabling SAGC (any profile) does not
     // jump the gain. The loop then moves from the existing manual gain toward its target.
-    const int startLna = lnaCur;
-    const int startMix = mixCur;
-    const int startWord = wordCur;
+    int startLna = lnaCur;
+    int startMix = mixCur;
+    int startWord = wordCur;
+
+    // On reopen/reload resume from the saved floating overall gain, not from the raw
+    // VAGC word. The loop then continues to track/refine from there.
+    if (m_swAgcStartGainDb >= 0.0f) {
+        const int gainDist = rtlSdrEffectiveGainDist(m_gainDistribution.load(),
+            m_swAgcProfile.load() == RTLSDRSettings::SWAGC_PROFILE_ADSB);
+        const RtlSdrGainStep step = rtlSdrGainStepForDb(
+            qBound(0.0f, m_swAgcStartGainDb, kRtlSdrAgcMaxDb), gainDist);
+        startLna = step.lna;
+        startMix = step.mix;
+        startWord = r82xxClampIfAgcRaw(step.vgaWord);
+        m_swAgcStartGainDb = -1.0f;
+    }
 
     // Apply the starting stages (unless a hardware AGC owns LNA or MIX), then connect the
     // R820T VAGC pin (R0C[4]=1).
@@ -3469,6 +3483,11 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         readFirTaps();
     }
 
+    m_swAgcTargetTenths.store(qBound(-600, settings.m_swAgcTargetTenths, 0));
+    m_swAgcProfile.store(qBound(0, settings.m_swAgcProfile, kSwAgcProfileCount - 1));
+    m_gainDistribution.store(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
+                                    settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
+
     if (rawOk && (settingsKeys.contains("swAgc") || settingsKeys.contains("agcMode") || force
                   || (settingsKeys.contains("agc") && settings.m_agc))) {
         m_centerTimer.stop();
@@ -3567,11 +3586,6 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         m_settings.m_transverterMode = previousSettings.m_transverterMode;
         m_settings.m_transverterDeltaFrequency = previousSettings.m_transverterDeltaFrequency;
     }
-    m_swAgcTargetTenths.store(qBound(-600, settings.m_swAgcTargetTenths, 0));
-    m_swAgcProfile.store(qBound(0, settings.m_swAgcProfile, kSwAgcProfileCount - 1));
-    m_gainDistribution.store(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
-                                    settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
-
     if (swAgcOn && settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
             && (settingsKeys.contains("swAgcProfile") || settingsKeys.contains("swAgc") || force)) {
         // ADS-B clip guard starts from the current gain (no jump) and only backs off when

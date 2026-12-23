@@ -243,6 +243,7 @@ void RTLSDRSettings::resetToDefaults()
 	m_swAgcTargetDb = -10;
 	m_swAgcTargetTenths = -100;
 	m_swAgcProfile = SWAGC_PROFILE_FM_BROADCAST;
+	m_swAgcGainDb = -1.0f;
 	m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
 	m_agcMode = AGC_MODE_OFF;
 	m_showControls = SHOW_NORMAL;
@@ -303,6 +304,7 @@ QByteArray RTLSDRSettings::serialize() const
     s.writeString(54, m_firTaps);
     s.writeS32(55, m_agcClock);
     s.writeS32(56, m_gainDistribution);
+    s.writeFloat(57, m_swAgcGainDb);
     s.writeBool(11, m_noModMode);
     s.writeBool(12, m_transverterMode);
     s.writeS64(13, m_transverterDeltaFrequency);
@@ -397,6 +399,7 @@ bool RTLSDRSettings::deserialize(const QByteArray& data)
         if (m_gainDistribution < RTL_SDR_GAIN_DIST_AUTO || m_gainDistribution >= RTL_SDR_GAIN_DIST_COUNT) {
             m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
         }
+        d.readFloat(57, &m_swAgcGainDb, -1.0f);
         d.readBool(11, &m_noModMode, false);
         d.readBool(12, &m_transverterMode, false);
         d.readS64(13, &m_transverterDeltaFrequency, 0);

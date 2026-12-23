@@ -333,6 +333,7 @@ private:
     std::atomic<bool> m_swAgcActive{false};
     std::atomic<int> m_swAgcValue{0};
     std::atomic<float> m_swAgcGainDb{0.0f}; // SAGC total-gain output in dB
+    float m_swAgcStartGainDb{-1.0f}; // saved overall gain to resume from on reopen/reload
     std::atomic<int> m_swAgcLnaTarget{0};
     std::atomic<int> m_swAgcMixTarget{0};
     std::atomic<int> m_swAgcLnaApplied{-1};
