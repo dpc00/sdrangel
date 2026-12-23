@@ -939,7 +939,7 @@ void RTLSDRGui::displayGains()
                 && m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB;
         ui->gain->setEnabled(!m_settings.m_swAgc || clipGuardOverride);
         ui->gain->setToolTip(clipGuardOverride
-                ? tr("ADS-B clip guard active: moving the main Gain slider overrides/reseeds the SAGC VGA gain and resets the latched backoff; hardware AGC stages stay in control.")
+                ? tr("ADS-B clip guard active: moving the main Gain slider overrides/reseeds the SAGC VGA gain and resets the clip-guard peak tracker; hardware AGC stages stay in control.")
                 : tr("Tuner gain ladder. With SAGC active the loop owns the gain."));
         ui->gain->setValue(pos);
         return;
@@ -1147,7 +1147,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
     if (m_settings.m_swAgc) {
         if (m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
                 && pos >= 0 && pos < kRtlSdrAgcLadderSize) {
-            // ADS-B clip guard is a latched hold-only profile: the main Gain slider stays
+            // ADS-B clip guard tracks peak headroom: the main Gain slider stays
             // active as a controlled override/reseed of the SAGC gain. Hardware AGC stages
             // remain under their own control because the SAGC apply path skips them.
             const int dist = rtlSdrEffectiveGainDist(m_settings.m_gainDistribution, true);
@@ -1826,7 +1826,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboSwAgcProfile->addItem(tr("DAGC match"));
     m_comboSwAgcProfile->addItem(tr("ADS-B clip guard"));
     m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
-    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and regulates peak headroom by latching the gain down: it starts at the current gain (no gain jump), drops the VGA word by the equivalent of 2 dB reference whenever a sample clips or a 20 ms step peak reaches -3 dBFS, holds off briefly for the write to settle, and keeps the reduced gain for the rest of the session (no rebound/upward release). Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
+    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and regulates peak headroom: it starts at the current gain (no gain jump), drops the VGA word by the equivalent of 2 dB reference whenever a sample clips or a 20 ms step peak reaches -3 dBFS, holds off briefly for the write to settle, and otherwise moves gain smoothly upward at 20 dB per 15 s (~1.33 dB/s) toward a recent-peak target of -4.5 dBFS. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
     feGrid->addWidget(m_comboSwAgcProfile, 2, 1, 1, 2);
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_swAgcProfile = idx;

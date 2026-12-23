@@ -200,34 +200,29 @@ settled by an AGC as well as manual values `[code]`.
   `0.7 dB`; NFM `80/350/650`, deadband `0.05`, max step `0.8`; AM broadcast `1000/600/1100`,
   deadband `0.10`, max step `0.7`; Ham SSB `100/300/700`, deadband `0.05`, max step `0.8`;
   DAGC match `50/400/500`, deadband `0.05`, max step `0.8`; ADS-B clip guard (index 5)
-  ignores the RMS target entirely: it starts at the current gain and regulates peak headroom by
-  latched back-off. Any ADC clipping, or a ~20 ms step peak >= -3.0 dBFS (worst peak and clipped
-  count aggregated across every block in the step), drops gain by 2 dB with an 8-step (~0.16 s)
-  holdoff; actual clipping is always acted on even in the holdoff. Otherwise the reduced gain is
-  kept for the rest of the session: there is no upward release/rebound when peaks fall.
+  ignores the RMS target entirely: it starts at the current gain and regulates peak headroom.
+  Any ADC clipping, or a ~20 ms step peak >= -3.0 dBFS (worst peak and clipped count aggregated
+  across every block in the step), drops gain by 2 dB with an 8-step (~0.16 s) holdoff; actual
+  clipping is always acted on even in the holdoff. Otherwise the gain crawls upward at 20 dB
+  per 15 s (~1.33 dB/s) while the slowly-decaying recent peak is below -4.5 dBFS, settling
+  near the target instead of requiring manual gain pushes.
   Loop steps work directly on the floating-point dB
   gain through the linear-dB ladder (constant dB-per-percent slope), with no 14-bit or integer
   percentage state. The older 45/80 ms and 3.5 dB/step constants limit-cycled by about 15 dB
   because the write/measure path has ~100-150 ms of latency; a 0.5 dB deadband and 0.1% step
   also made tenths-of-a-dB target changes do nothing `[measured]`.
 - **ADS-B clip guard code**: the state machine is in `rtlsdrclipguard.h` so it can be tested
-  independently of USB hardware. It now implements a latched hold-only rule (current-gain
-  start, 2 dB backoff on clip/-3 dBFS peak, holdoff with clip override, then hold the reduced
-  gain for the session with no upward release). This replaced the earlier headroom-tracking
-  version after fixed-VGA testing showed no decode benefit from raising gain toward the
-  clipping edge; earlier max-hold/6 s-recovery, 10 s-probe and smooth-rise variants are
-  historical. Restart/reseed tests (2026-12-21): SAGC off/on alone kept the same VGA word
-  (83 -> 83); re-selecting profile 5 kept the word (0 -> 0); Stop/Start reset it to the low
-  start (83 -> 0, not upward); switching to profile 4 at target -36 raised the word
-  1164 -> 1650..1710 with peaks reaching -0.1 dBFS, then returning to profile 5 backed off
-  and held 1006. A controlled reseed works: SAGC off, set fixed VGA word 1800 (peak -0.9
-  dBFS), then SAGC on/profile 5 -> immediately backed off to 1164 and held it flat (no
-  rebound). A controlled reseed from the UI/API is now direct: while profile 5 is active, the
-  main Gain slider remains enabled and moving it overrides/reseeds the SAGC gain (WebAPI
-  `gain` follows the same path); it writes only stages not owned by hardware AGCs and resets
-  the clip-guard latch. Tested with both AGCs on (R05/R07 AGC bits kept, gain override
-  340 -> word -230 held, 360 -> word 641 held, 380 -> word 1427 then guard-backed off to
-  1074 and held). SAGC off/on, reselecting profile 5, and Stop/Start still behave as above.
+  independently of USB hardware. It uses headroom-tracking: current-gain start, 2 dB backoff
+  on clip/-3 dBFS peak, 8-step holdoff with clip override, worst-peak tracker decaying at
+  ~1 dB/s, and a slow upward crawl of 20 dB per 15 s (~1.33 dB/s) while the recent peak is
+  below -4.5 dBFS. This restores the earlier headroom-tracking behavior with a much slower
+  upward crawl (2026-12-23 operator preference; the intervening latched hold-only version was
+  removed because manual gain pushes were needed after every backoff). Restart/reseed:
+  SAGC off/on keeps the current stages; Stop/Start resets to the seeded gain; switching
+  profiles keeps/re-tracks from the current gain. While profile 5 is active, the main Gain
+  slider remains enabled and moving it overrides/reseeds the SAGC gain (WebAPI `gain` follows
+  the same path), writes only stages not owned by hardware AGCs, and resets the clip-guard
+  peak tracker.
 - **`agcMode` enum**: code values are `0` off, `1` Software AGC, `2` Software AGC + 50 % VGA
   centring, `3` auto sweep, `4` ADS-B slow VGA, `5` Software AGC pin-only (the GUI SAGC toggle
   writes `5`).
@@ -759,14 +754,13 @@ findings in 13.3 and UI fixes in 13.4 still apply.
   and 0.05 dB deadband.
 - **ADS-B clip guard (profile 5):** starts at the current gain (no gain jump). Any ADC clip or 20 ms step peak
   >= -3.0 dBFS drops gain 2 dB with an ~0.16 s holdoff (clipping always acts even in holdoff).
-  Once the peak is below the trigger, the reduced gain is held for the rest of the session
-  (latched hold, no upward release/rebound). Live ADS-B at 1090 MHz held the gain down after
-  any backoff with peaks staying below the guard. Fixed-VGA study (2026-12-21, LNA/MIX
-  fixed at 15/14, SAGC off, VGA words 0..2600): word 0 (peak -13.4 dBFS) decoded 17.0
-  ADS-B/s with CRC 30.3/s, as good as or better than near-clip words 1500..2600 (peak -2.3
-  to +0.1 dBFS, 9.9..17.3 ADS-B/s, CRC 38.5..46.3/s); RSSI rose with gain but correlation
-  stayed ~8.8..9.6, so pushing gain to the clipping edge gave no decoding benefit. This
-  motivated replacing the old smooth-rise release with the latched hold-only action.
+  Otherwise gain crawls upward at 20 dB per 15 s (~1.33 dB/s) while the recent peak (slow
+  ~1 dB/s decay) is below -4.5 dBFS. The 2026-12-21 fixed-VGA study (LNA/MIX fixed 15/14,
+  SAGC off, VGA words 0..2600) had shown word 0 (peak -13.4 dBFS) decoded 17.0 ADS-B/s with
+  CRC 30.3/s, as good as or better than near-clip words 1500..2600 (peak -2.3 to +0.1 dBFS,
+  9.9..17.3 ADS-B/s, CRC 38.5..46.3/s), which had motivated the temporary latched hold-only
+  action; the 2026-12-23 change restores headroom tracking with a slower crawl per operator
+  preference for keeping the peak indicator near full scale.
 - **Measured linearity (live hardware readback, 1090 MHz, all AGCs off):**
   - Full range 0.00..99.50 dB in 0.50 dB steps (200 points): 200/200 register-matched; error
     mean -0.0002 dB, max |error| 0.0038 dB; step mean 0.5000 dB, min 0.4930, max 0.5055,

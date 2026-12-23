@@ -20,23 +20,31 @@
 
 #include <algorithm>
 
-// ADS-B clip guard (latched back-off). It ignores the RMS target (ADS-B pulse RMS is low
-// even for strong aircraft) and regulates peak headroom only by reducing gain:
+// ADS-B clip guard. It ignores the RMS target (ADS-B pulse RMS is low even for strong
+// aircraft) and regulates peak headroom instead:
 //   - any ADC clipping, or a 20 ms step peak at or above -3 dBFS, drops the gain by the
 //     profile backoff (2 dB); actual clipping is always acted on, even in the holdoff;
-//   - otherwise the reduced gain is held for the rest of the session. There is no upward
-//     release/rebound when peaks fall; a strong burst therefore leaves the gain lower
-//     instead of ramping it back up toward the clipping edge.
+//   - otherwise the gain crawls slowly toward the level that puts the recent peak at
+//     -4.5 dBFS: up at 20 dB per 15 s (~1.33 dB/s) when peaks are lower than that, held
+//     when they are at or above it, with a short exponential settle near the target.
+// The recent peak is the worst peak seen with slow decay (~1 dB/s), so the gain settles
+// at the headroom-appropriate level without ramping into the threshold and bouncing.
 // Selecting/restarting the profile starts from the current gain with no jump.
 struct RtlSdrAdsbClipGuard
 {
     int holdSteps = 0;                      // post-backoff holdoff before peak-only triggers count
     int holdoffSteps = 8;                   // ~0.16 s at the 20 ms control period
+    float peakSlowDb = -120.0f;             // worst recent step peak, instant attack, slow decay
+    float peakDecayPerStepDb = 0.02f;       // ~1 dB/s at 20 ms control steps
     float peakGuardDb = -3.0f;              // hard peak limit (triggers backoff)
+    float targetPeakDb = -4.5f;             // headroom target for upward gain adjustment
+    float maxRiseStepDb = 20.0f / 750.0f;   // 20 dB over 15 s at 20 ms steps (~1.33 dB/s)
+    float riseGain = 0.2f;                  // fraction of remaining headroom per step near target
 
     void reset()
     {
         holdSteps = 0;
+        peakSlowDb = -120.0f;
     }
 
     template <typename TotalDbAtPct>
@@ -45,15 +53,30 @@ struct RtlSdrAdsbClipGuard
     {
         (void) totalDbAtPct;
         const float slope = std::max(slopeDbPerPct, 1.0e-4f);
+        if (peakDb > peakSlowDb) {
+            peakSlowDb = peakDb;
+        } else {
+            peakSlowDb = std::max(-120.0f, peakSlowDb - peakDecayPerStepDb);
+        }
         const bool inHold = holdSteps > 0;
         if (inHold) {
             --holdSteps;
         }
         if (clipPct > 0.0f || (!inHold && peakDb >= peakGuardDb)) {
             holdSteps = holdoffSteps;
+            // Estimate the peak after the backoff; the next step measures it for real.
+            peakSlowDb = std::max(-120.0f, peakDb - dropDb);
             return std::max(0.0f, pct - dropDb / slope);
         }
-        return pct;
+        if (holdSteps > 0) {
+            return pct;
+        }
+        const float headroomDb = targetPeakDb - peakSlowDb;
+        if (headroomDb <= 0.0f) {
+            return pct;
+        }
+        const float riseDb = std::min(maxRiseStepDb, headroomDb * riseGain);
+        return std::min(100.0f, pct + riseDb / slope);
     }
 };
 
