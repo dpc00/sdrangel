@@ -439,6 +439,11 @@ QVariant ADSBAircraftTableModel::data(const QModelIndex& index, int role) const
         if (col == ADSB_COL_RANGE) {
             return ADSBAircraft::rangeText(aircraft->cell(col));
         }
+        if (col == ADSB_COL_RSSI) {
+            return aircraft->cell(col).isValid()
+                ? QVariant(QString("%1").arg(aircraft->cell(col).toDouble(), 3, 'f', 1))
+                : QVariant();
+        }
         return aircraft->cell(col);
 
     case SortRole:
