@@ -201,11 +201,12 @@ settled by an AGC as well as manual values `[code]`.
   deadband `0.10`, max step `0.7`; Ham SSB `100/300/700`, deadband `0.05`, max step `0.8`;
   DAGC match `50/400/500`, deadband `0.05`, max step `0.8`; ADS-B clip guard (index 5)
   ignores the RMS target entirely: it starts at the current gain and regulates peak headroom.
-  Any ADC clipping, or a ~20 ms step peak >= -3.0 dBFS (worst peak and clipped count aggregated
-  across every block in the step), drops gain by 2 dB with an 8-step (~0.16 s) holdoff; actual
-  clipping is always acted on even in the holdoff. Otherwise the gain crawls upward at 20 dB
-  per 15 s (~1.33 dB/s) while the slowly-decaying recent peak is below -4.5 dBFS, settling
-  near the target instead of requiring manual gain pushes.
+  At least 0.01% clipped samples in a ~20 ms step (clipped count aggregated across every block
+  in the step) drops gain by 2 dB with an 8-step (~0.16 s) holdoff; clipping is acted on even
+  in the holdoff. Isolated single-sample rail spikes/noise do not trigger a backoff. Otherwise
+  the gain crawls upward at 20 dB per 15 s (~1.33 dB/s) while the slowly-decaying recent
+  non-clipped peak is below -6.5 dBFS, settling near the target instead of requiring manual
+  gain pushes.
   Loop steps work directly on the floating-point dB
   gain through the linear-dB ladder (constant dB-per-percent slope), with no 14-bit or integer
   percentage state. The older 45/80 ms and 3.5 dB/step constants limit-cycled by about 15 dB
@@ -213,11 +214,15 @@ settled by an AGC as well as manual values `[code]`.
   also made tenths-of-a-dB target changes do nothing `[measured]`.
 - **ADS-B clip guard code**: the state machine is in `rtlsdrclipguard.h` so it can be tested
   independently of USB hardware. It uses headroom-tracking: current-gain start, 2 dB backoff
-  on clip/-3 dBFS peak, 8-step holdoff with clip override, worst-peak tracker decaying at
-  ~1 dB/s, and a slow upward crawl of 20 dB per 15 s (~1.33 dB/s) while the recent peak is
-  below -4.5 dBFS. This restores the earlier headroom-tracking behavior with a much slower
-  upward crawl (2026-12-23 operator preference; the intervening latched hold-only version was
-  removed because manual gain pushes were needed after every backoff). Restart/reseed:
+  on >=0.01% clipped samples in a step (ignoring isolated rail spikes), 8-step holdoff with
+  clip override, non-clipped-peak tracker decaying at ~1 dB/s, and a slow upward crawl of
+  20 dB per 15 s (~1.33 dB/s) while the recent peak is below -6.5 dBFS. This restores the
+  earlier headroom-tracking behavior with a much slower upward crawl (2026-12-23 operator
+  preference; the intervening latched hold-only version was removed because manual gain
+  pushes were needed after every backoff). The earlier -4.5 dBFS target with -3 dBFS peak
+  guard and any-clip trigger let normal burst/noise peak variation trigger repeated 2 dB
+  backoffs and slow climbs (the 2026-12-23 oscillation report); debouncing isolated clips
+  and setting the target to -6.5 dBFS fixed the sawtooth. Restart/reseed:
   SAGC off/on keeps the current stages; Stop/Start resets to the seeded gain; switching
   profiles keeps/re-tracks from the current gain. While profile 5 is active, the main Gain
   slider remains enabled and moving it overrides/reseeds the SAGC gain (WebAPI `gain` follows
@@ -753,9 +758,9 @@ findings in 13.3 and UI fixes in 13.4 still apply.
   final hardware stage write is quantized). RMS profiles use the existing slow time constants
   and 0.05 dB deadband.
 - **ADS-B clip guard (profile 5):** starts at the current gain (no gain jump). Any ADC clip or 20 ms step peak
-  >= -3.0 dBFS drops gain 2 dB with an ~0.16 s holdoff (clipping always acts even in holdoff).
-  Otherwise gain crawls upward at 20 dB per 15 s (~1.33 dB/s) while the recent peak (slow
-  ~1 dB/s decay) is below -4.5 dBFS. The 2026-12-21 fixed-VGA study (LNA/MIX fixed 15/14,
+  clipping >= 0.01% of a step drops gain 2 dB with an ~0.16 s holdoff (isolated rail spikes ignored).
+  Otherwise gain crawls upward at 20 dB per 15 s (~1.33 dB/s) while the recent non-clipped peak
+  (slow ~1 dB/s decay) is below -6.5 dBFS. The 2026-12-21 fixed-VGA study (LNA/MIX fixed 15/14,
   SAGC off, VGA words 0..2600) had shown word 0 (peak -13.4 dBFS) decoded 17.0 ADS-B/s with
   CRC 30.3/s, as good as or better than near-clip words 1500..2600 (peak -2.3 to +0.1 dBFS,
   9.9..17.3 ADS-B/s, CRC 38.5..46.3/s), which had motivated the temporary latched hold-only
