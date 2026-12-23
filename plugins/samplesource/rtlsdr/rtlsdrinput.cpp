@@ -132,6 +132,7 @@ RTLSDRInput::RTLSDRInput(DeviceAPI *deviceAPI) :
 	m_deviceNeedsReopen(false),
 	m_restartAttempts(0),
 	m_autoRestart(false),
+	m_handleOpen(false),
 	m_deviceDescription("RTLSDR"),
     m_tunerType(RTLSDR_TUNER_UNKNOWN),
     // Before openDevice() succeeds the tuner is unknown, and openDevice() sets
@@ -207,6 +208,7 @@ RTLSDRInput::~RTLSDRInput()
         }
         powerDownBeforeAbandon(m_dev);
         m_dev = nullptr;
+        m_handleOpen.store(false);
     }
     else
     {
@@ -266,6 +268,8 @@ bool RTLSDRInput::openDevice()
 
     if ((rtlsdr_open(&m_dev, device)) < 0)
     {
+        m_dev = nullptr;
+        m_handleOpen.store(false);
         qCritical("RTLSDRInput::openDevice: could not open RTLSDR #%d: %s", device, strerror(errno));
         return false;
     }
@@ -275,6 +279,7 @@ bool RTLSDRInput::openDevice()
     // close it normally instead of treating it as the old lost handle and
     // abandoning it; otherwise our own abandoned handle keeps the device claimed
     // and every later reopen fails with "could not get RTLSDR serial number".
+    m_handleOpen.store(true);
     m_deviceNeedsReopen = false;
 
     vendor[0] = '\0';
@@ -374,10 +379,8 @@ bool RTLSDRInput::start()
         closeDevice();
 
         if (!openDevice()) {
-            if (!m_autoRestart) {
-                m_autoRestart = true;
-                scheduleRestart();
-            }
+            m_autoRestart.store(true);
+            scheduleRestart();
             return false;
         }
 
@@ -390,10 +393,8 @@ bool RTLSDRInput::start()
         // reopen attempt failed). A Reload or Run must retry the open instead
         // of permanently returning "cannot start sample source".
         if (!openDevice()) {
-            if (!m_autoRestart) {
-                m_autoRestart = true;
-                scheduleRestart();
-            }
+            m_autoRestart.store(true);
+            scheduleRestart();
             return false;
         }
         m_deviceNeedsReopen = false;
@@ -485,27 +486,51 @@ bool RTLSDRInput::start()
 	return true;
 }
 
+void RTLSDRInput::requestAutoRestart()
+{
+    if (m_running.load()) {
+        return;
+    }
+
+    m_autoRestart.store(true);
+    m_restartAttempts = 0;
+    scheduleRestart();
+}
+
 void RTLSDRInput::scheduleRestart()
 {
-    // 2, 4, 8, 16, 30, 30... seconds; the first attempt after a settled stream
-    // starts at 2 s because the handler clears the attempt count. After a few
-    // consecutive failures settle at one probe a minute, so a dongle that is
-    // stuck off the bus (or in a Code 10 state) is not hammered forever. The
-    // timer only runs while auto-restart is wanted: restartAfterError()
-    // re-checks the request and the running state when it fires.
-    int delayMs = 2000 << qMin(m_restartAttempts, 4);
+    // start() runs on the DSP engine thread, while RTLSDRInput and its QTimer live in
+    // the GUI thread. QTimer::start() called from the engine thread fails with
+    // "Timers cannot be started from another thread", leaving automatic recovery dead;
+    // always arm the timer on the object's own thread.
+    QMetaObject::invokeMethod(this, [this]() {
+        if (!m_autoRestart.load()) {
+            return;
+        }
+        if (m_restartTimer.isActive()) {
+            return; // a retry is already armed
+        }
 
-    if (delayMs > 30000) {
-        delayMs = 30000;
-    }
+        // 2, 4, 8, 16, 30, 30... seconds; the first attempt after a settled stream
+        // starts at 2 s because the handler clears the attempt count. After a few
+        // consecutive failures settle at one probe a minute, so a dongle that is
+        // stuck off the bus (or in a Code 10 state) is not hammered forever. The
+        // timer only runs while auto-restart is wanted: restartAfterError()
+        // re-checks the request and the running state when it fires.
+        int delayMs = 2000 << qMin(m_restartAttempts, 4);
 
-    if (m_restartAttempts >= 6) {
-        delayMs = 60000;
-    }
-    ++m_restartAttempts;
+        if (delayMs > 30000) {
+            delayMs = 30000;
+        }
 
-    qWarning("RTLSDRInput::scheduleRestart: retrying in %d ms (attempt %d)", delayMs, m_restartAttempts);
-    m_restartTimer.start(delayMs);
+        if (m_restartAttempts >= 6) {
+            delayMs = 60000;
+        }
+        ++m_restartAttempts;
+
+        qWarning("RTLSDRInput::scheduleRestart: retrying in %d ms (attempt %d)", delayMs, m_restartAttempts);
+        m_restartTimer.start(delayMs);
+    }, Qt::QueuedConnection);
 }
 
 void RTLSDRInput::restartAfterError()
@@ -516,19 +541,23 @@ void RTLSDRInput::restartAfterError()
     // whole application. The two flags are only a filter for this callback:
     // a stale decision just asks the engine to start again, which it ignores
     // when it is already running.
-    if (m_running || !m_autoRestart) {
+    if (m_running.load() || !m_autoRestart.load()) {
         return; // already running again, or the user stopped the device
     }
 
-    // Do not ask the engine to start while the dongle is not enumerated: a
-    // failed start puts the engine in the error state and raises an error box,
-    // which blocks the retry timer behind it. Check the device list first.
-    // The serial cannot be read while our own handle still claims the device, but
-    // the device count still reports it, which is what matters here: a stalled
-    // handle on a live device must lead to a reopen, not to "not present".
-    const bool devicePresent =
-        (rtlsdr_get_index_by_serial(qPrintable(m_deviceAPI->getSamplingDeviceSerial())) >= 0)
-        || (rtlsdr_get_device_count() > 0);
+    // Do not ask the engine to start while the dongle cannot actually be opened:
+    // a failed start puts the engine in the error state and raises an error box,
+    // which blocks the retry timer behind it. The serial probe opens the device
+    // and reads its strings, so it fails both when the dongle is absent and while
+    // Windows has it in a failed-start (Code 10) state. The only case where the
+    // serial cannot be read even though the hardware is present is when our own
+    // stale handle still claims it, so allow the device-count fallback only while
+    // such a handle exists; once it has been abandoned, stay quiet until the OS
+    // exposes an openable device again.
+    const bool serialVisible =
+        rtlsdr_get_index_by_serial(qPrintable(m_deviceAPI->getSamplingDeviceSerial())) >= 0;
+    const bool devicePresent = serialVisible
+        || (m_handleOpen.load() && (rtlsdr_get_device_count() > 0));
 
     if (!devicePresent)
     {
@@ -538,7 +567,7 @@ void RTLSDRInput::restartAfterError()
             // enumerating a vanished device from a timer while the user
             // reconfigures or rescans devices is how the process was crashing
             // inside libusb. Leave the source idle and the Run button available.
-            m_autoRestart = false;
+            m_autoRestart.store(false);
             qWarning("RTLSDRInput::restartAfterError: device absent for %d attempts, giving up automatic recovery",
                 m_restartAttempts);
             return;
@@ -640,6 +669,7 @@ void RTLSDRInput::closeDevice()
         m_dev = nullptr;
     }
 
+    m_handleOpen.store(false);
     m_deviceDescription.clear();
 }
 

@@ -28,6 +28,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <atomic>
 
 #include "dsp/devicesamplesource.h"
 #include "dsp/replaybuffer.h"
@@ -41,7 +42,12 @@ class QNetworkReply;
 
 class RTLSDRInput : public DeviceSampleSource {
     Q_OBJECT
+    Q_PROPERTY(bool deviceOpen READ isDeviceOpen)
+    Q_PROPERTY(bool autoRestartPending READ isAutoRestartPending)
 public:
+    bool isDeviceOpen() const { return m_handleOpen.load(); }
+    bool isAutoRestartPending() const { return m_autoRestart.load(); }
+    Q_INVOKABLE void requestAutoRestart();
     // Live R82xx readback straight from the chip (one 16 byte block read covers R00..R0F)
     float getSnrDb() const;
     bool isDeRunning() const;
@@ -243,7 +249,8 @@ private:
 	QTimer m_restartTimer;      //!< restarts streaming after the worker ends on a USB error
 	QTimer m_healthTimer;       //!< periodic control-link health check while streaming
 	int m_restartAttempts;      //!< consecutive auto-restart attempts, cleared once streaming has been stable for a while
-	bool m_autoRestart;         //!< the worker died on its own and streaming should resume automatically
+	std::atomic<bool> m_autoRestart; //!< the worker died on its own and streaming should resume automatically
+	std::atomic<bool> m_handleOpen;  //!< true while m_dev owns a live librtlsdr handle
 	QElapsedTimer m_workerElapsed; //!< how long the current worker has been streaming
 	QElapsedTimer m_devLostElapsed; //!< when the handle's device was lost, if it was
 	static constexpr qint64 m_devLostCloseWindowMs = 30000; //!< a handle may be closed only while the loss is this recent
@@ -252,7 +259,7 @@ private:
 	QString m_deviceDescription;
 	std::vector<int> m_gains;
     rtlsdr_tuner m_tunerType;
-	bool m_running;
+	std::atomic<bool> m_running;
     QNetworkAccessManager *m_networkManager;
     QNetworkRequest m_networkRequest;
     quint64 m_frequencyHighRangeMin;

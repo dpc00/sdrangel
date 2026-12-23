@@ -3593,8 +3593,11 @@ void MainWindow::sampleSourceChange(int deviceSetIndex, int newDeviceIndex, Work
         qDebug("MainWindow::sampleSourceChange: deviceSet %d workspace: %d", deviceSetIndex, workspace->getIndex());
         DeviceUISet *deviceUISet = m_deviceUIs[deviceSetIndex];
         const DeviceAPI::EngineState previousState = deviceUISet->m_deviceAPI->state();
+        const bool wasAutoRestarting =
+                deviceUISet->m_deviceAPI->getSampleSource()->property("autoRestartPending").toBool();
         const bool restartAfterReload = (previousState == DeviceAPI::StRunning)
-                || (previousState == DeviceAPI::StError);
+                || (previousState == DeviceAPI::StError)
+                || wasAutoRestarting;
         // Match the physical device, not its description: a device that could not be
         // opened keeps the generic description, and the serial keeps two identical
         // dongles apart.
@@ -3646,9 +3649,17 @@ void MainWindow::sampleSourceChange(int deviceSetIndex, int newDeviceIndex, Work
 
         // A reload is also the operator's recovery action. If the source was running
         // or had failed to start, start it again through the same engine path used by
-        // the Run button; the RTL-SDR plugin retries opening/recovery as needed.
+        // the Run button. If the device could not be opened during the reload, do not
+        // put the engine into its error state (which pops up "Could not start sample
+        // source"); ask the source to arm its automatic reopen retry instead.
         if (restartAfterReload) {
-            ChannelWebAPIUtils::run(deviceSetIndex);
+            DeviceSampleSource *source = deviceUISet->m_deviceAPI->getSampleSource();
+            const QVariant deviceOpen = source->property("deviceOpen");
+            if (!deviceOpen.isValid() || deviceOpen.toBool()) {
+                ChannelWebAPIUtils::run(deviceSetIndex);
+            } else {
+                QMetaObject::invokeMethod(source, "requestAutoRestart", Qt::QueuedConnection);
+            }
         }
     }
 }

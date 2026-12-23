@@ -1290,7 +1290,12 @@ void RTLSDRGui::updateStatus()
             break;
         case DeviceAPI::StError:
             ui->startStop->setStyleSheet("QToolButton { background-color : red; }");
-            MessageDialog::information(this, tr("Message"), m_deviceUISet->m_deviceAPI->errorMessage());
+            // A transient open failure during automatic USB recovery is retried in
+            // the background; do not block the retry path with an error dialog. A
+            // genuine error without a pending recovery still reports to the operator.
+            if (!m_sampleSource || !m_sampleSource->isAutoRestartPending()) {
+                MessageDialog::information(this, tr("Message"), m_deviceUISet->m_deviceAPI->errorMessage());
+            }
             break;
         default:
             break;
