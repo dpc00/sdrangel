@@ -271,6 +271,12 @@ bool RTLSDRInput::openDevice()
     }
 #endif
 
+    // A fresh handle is now open. If a later setup step fails, closeDevice() must
+    // close it normally instead of treating it as the old lost handle and
+    // abandoning it; otherwise our own abandoned handle keeps the device claimed
+    // and every later reopen fails with "could not get RTLSDR serial number".
+    m_deviceNeedsReopen = false;
+
     vendor[0] = '\0';
     product[0] = '\0';
     serial[0] = '\0';
@@ -375,9 +381,16 @@ bool RTLSDRInput::start()
         m_devLostElapsed.invalidate();
     }
 
-	if (!m_dev) {
-        return false;
-	}
+    if (!m_dev) {
+        // The constructor may have failed to open the device (or a previous
+        // reopen attempt failed). A Reload or Run must retry the open instead
+        // of permanently returning "cannot start sample source".
+        if (!openDevice()) {
+            return false;
+        }
+        m_deviceNeedsReopen = false;
+        m_devLostElapsed.invalidate();
+    }
 
     qDebug("RTLSDRInput::start");
 
