@@ -561,18 +561,10 @@ void RTLSDRInput::restartAfterError()
 
     if (!devicePresent)
     {
-        if (m_restartAttempts >= m_maxRestartAttempts)
-        {
-            // The device has been off the bus for minutes. Stop probing it:
-            // enumerating a vanished device from a timer while the user
-            // reconfigures or rescans devices is how the process was crashing
-            // inside libusb. Leave the source idle and the Run button available.
-            m_autoRestart.store(false);
-            qWarning("RTLSDRInput::restartAfterError: device absent for %d attempts, giving up automatic recovery",
-                m_restartAttempts);
-            return;
-        }
-
+        // Keep probing at the bounded 60 s interval until the operator stops the
+        // device or the source is destroyed. Windows can leave a dongle hidden
+        // behind a failed USB enumeration for minutes; expiring recovery then
+        // would leave it idle after Windows finally exposes it again.
         qWarning("RTLSDRInput::restartAfterError: device not present yet, will retry");
         scheduleRestart();
         return;

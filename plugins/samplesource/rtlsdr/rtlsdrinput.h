@@ -255,7 +255,6 @@ private:
 	QElapsedTimer m_devLostElapsed; //!< when the handle's device was lost, if it was
 	static constexpr qint64 m_devLostCloseWindowMs = 30000; //!< a handle may be closed only while the loss is this recent
 	static constexpr qint64 m_restartResetMs = 60000;
-	static constexpr int m_maxRestartAttempts = 10; //!< stop probing for a device that stays off the bus
 	QString m_deviceDescription;
 	std::vector<int> m_gains;
     rtlsdr_tuner m_tunerType;
