@@ -116,8 +116,10 @@ RtlSdrSettings:
     rfFiltBypass:
       type: integer
       description: >
-        RF tracking filter bypass (R820T register 0x1A bits 7:6, write-only): 1 bypass the
-        tracking filter, 0 put it in the signal path, written explicitly for the current band.
+        RF tracking filter bypass (R820T register 0x1A bit 6, write-only): 1 bypass the
+        tracking filter, 0 put it in the signal path. The driver selects the band/polymux
+        bits on each retune; this setting is written as a masked override when it is
+        toggled, preserving the driver's other 0x1A bits.
       minimum: 0
       maximum: 1
     showControls:
@@ -233,9 +235,10 @@ RtlSdrSettings:
       minimum: 0
       maximum: 2
       description: >-
-        R820T internal LNA/MIX hardware AGC update clock, register 0x1A bits 5:4:
-        0 = 1 kHz, 1 = 250 Hz, 2 = 60 Hz (librtlsdr default). Affects only the tuner's
-        built-in LNA and mixer AGC loops, not SAGC or DAGC.
+        R820T internal LNA/MIX hardware AGC update clock, R26 (0x1A) bits 5:4 together
+        with R16 (0x10) bit 2: 0 = 1 kHz (R16[2]=0, R26[5:4]=00), 1 = 250 Hz
+        (R16[2]=1, R26[5:4]=11), 2 = 60 Hz (R16[2]=1, R26[5:4]=10, librtlsdr default).
+        Affects only the tuner's built-in LNA and mixer AGC loops, not SAGC or DAGC.
     useReverseAPI:
       description: Synchronize with reverse API (1 for yes, 0 for no)
       type: integer
@@ -293,7 +296,7 @@ RtlSdrReport:
       description: "Live R82xx register 0x01 (status)."
     reg02:
       type: integer
-      description: "Live R82xx register 0x02: bit 6 VCO_LOCK, bits 6:0 VCO indicator (AGC/PLL state)."
+      description: "Live R82xx register 0x02: bit 6 PLL lock flag, bits 5:0 VCO indicator."
     reg03:
       type: integer
       description: "Live R82xx register 0x03: RF indicator - the gain the AGC has actually selected."
