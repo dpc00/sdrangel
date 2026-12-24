@@ -117,7 +117,7 @@ static const QString g_columnTips[ADSBDEMOD_COLUMNS] = {
     QStringLiteral("Airline logo"),
     QStringLiteral("Country of registration"),
     QStringLiteral("Groundspeed in knots or kilometers per hour"),
-    QStringLiteral("True airpeed in knots or kilometers per hour"),
+    QStringLiteral("True airspeed in knots or kilometers per hour"),
     QStringLiteral("Indicated airspeed in knots or kilometers per hour"),
     QStringLiteral("Mach number"),
     QStringLiteral("Selected altitude in feet or metres (As set on MCP/FCU or by FMS)"),
@@ -144,7 +144,7 @@ static const QString g_columnTips[ADSBDEMOD_COLUMNS] = {
     QStringLiteral("MCP/FCU lateral mode"),
     QStringLiteral("TCAS operational. RA in red if active"),
     QStringLiteral("Airborne collision avoidance system capability"),
-    QStringLiteral("ACAS active resolition advisory"),
+    QStringLiteral("ACAS active resolution advisory"),
     QStringLiteral("Maximum speed in knots"),
     QStringLiteral("ADS-B version"),
     QStringLiteral("Aircraft length in metres"),
@@ -566,6 +566,51 @@ QVariant ADSBAircraftTableModel::data(const QModelIndex& index, int role) const
             return cell;
         }
     }
+
+    case Qt::TextAlignmentRole:
+        switch (col)
+        {
+        case ADSB_COL_GROUND_SPEED:
+        case ADSB_COL_TRUE_AIRSPEED:
+        case ADSB_COL_INDICATED_AIRSPEED:
+        case ADSB_COL_MACH:
+        case ADSB_COL_SEL_ALTITUDE:
+        case ADSB_COL_ALTITUDE:
+        case ADSB_COL_VERTICALRATE:
+        case ADSB_COL_SEL_HEADING:
+        case ADSB_COL_HEADING:
+        case ADSB_COL_TRACK:
+        case ADSB_COL_TURNRATE:
+        case ADSB_COL_ROLL:
+        case ADSB_COL_RANGE:
+        case ADSB_COL_AZEL:
+        case ADSB_COL_VERSION:
+        case ADSB_COL_LENGTH:
+        case ADSB_COL_WIDTH:
+        case ADSB_COL_BARO:
+        case ADSB_COL_HEADWIND:
+        case ADSB_COL_EST_AIR_TEMP:
+        case ADSB_COL_WIND_SPEED:
+        case ADSB_COL_WIND_DIR:
+        case ADSB_COL_STATIC_PRESSURE:
+        case ADSB_COL_STATIC_AIR_TEMP:
+        case ADSB_COL_HUMIDITY:
+        case ADSB_COL_LATITUDE:
+        case ADSB_COL_LONGITUDE:
+        case ADSB_COL_IC:
+        case ADSB_COL_FRAMECOUNT:
+        case ADSB_COL_ADSB_FRAMECOUNT:
+        case ADSB_COL_MODES_FRAMECOUNT:
+        case ADSB_COL_NON_TRANSPONDER:
+        case ADSB_COL_TIS_B_FRAMECOUNT:
+        case ADSB_COL_ADSR_FRAMECOUNT:
+        case ADSB_COL_NIC:
+        case ADSB_COL_CORRELATION:
+        case ADSB_COL_RSSI:
+            return int(Qt::AlignRight | Qt::AlignVCenter);
+        default:
+            return QVariant();
+        }
 
     case Qt::DecorationRole:
         switch (col)

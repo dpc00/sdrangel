@@ -1320,6 +1320,9 @@ void ADSBDemodGUI::removeAircraft(QHash<int, Aircraft *>::iterator& i, Aircraft 
 void ADSBDemodGUI::aircraftUpdated(const QList<ADSBAircraftUpdate>& updates)
 {
     PROFILER_START();
+    const Aircraft *selectedBefore = selectedTableAircraft();
+    const int selectedIcaoBefore = selectedBefore ? selectedBefore->m_icao : -1;
+    m_updatingAircraftList = true;
     ui->adsbData->setUpdatesEnabled(false);
 
     for (const auto& update : updates)
@@ -1390,17 +1393,35 @@ void ADSBDemodGUI::aircraftUpdated(const QList<ADSBAircraftUpdate>& updates)
 
     m_aircraftTableModel.flushDirty();
     ui->adsbData->setUpdatesEnabled(true);
+    // Row insertions and dynamic re-sorts must not create a selection when the user
+    // has none (or move it to a different aircraft).
+    const Aircraft *selectedAfter = selectedTableAircraft();
+    const int selectedIcaoAfter = selectedAfter ? selectedAfter->m_icao : -1;
+    m_updatingAircraftList = false;
+    if (selectedIcaoAfter != selectedIcaoBefore) {
+        highlightAircraft(nullptr);
+    }
     PROFILER_STOP("ADS-B table update");
 }
 
 void ADSBDemodGUI::aircraftRemoved(const QList<quint32>& icaos)
 {
+    const Aircraft *selectedBefore = selectedTableAircraft();
+    const int selectedIcaoBefore = selectedBefore ? selectedBefore->m_icao : -1;
+    m_updatingAircraftList = true;
     for (quint32 icao : icaos)
     {
         QHash<int, Aircraft *>::iterator i = m_aircraft.find((int) icao);
         if (i != m_aircraft.end()) {
             removeAircraft(i, i.value());
         }
+    }
+    // Removing a row must never make Qt pick and select a neighbouring row.
+    const Aircraft *selectedAfter = selectedTableAircraft();
+    const int selectedIcaoAfter = selectedAfter ? selectedAfter->m_icao : -1;
+    m_updatingAircraftList = false;
+    if (selectedIcaoAfter != selectedIcaoBefore) {
+        highlightAircraft(nullptr);
     }
 }
 
@@ -1599,10 +1620,15 @@ void ADSBDemodGUI::adsbData_customContextMenuRequested(QPoint pos)
     }
 }
 
-void ADSBDemodGUI::adsbData_clicked(const QModelIndex& index)
+void ADSBDemodGUI::adsbData_selectionChanged(const QItemSelection& selected, const QItemSelection& deselected)
 {
-    Aircraft *aircraft = aircraftForViewRow(index.row());
-    if (aircraft) {
+    (void) selected;
+    (void) deselected;
+    if (m_updatingAircraftList) {
+        return;
+    }
+    Aircraft *aircraft = selectedTableAircraft();
+    if (aircraft != m_highlightAircraft) {
         highlightAircraft(aircraft);
     }
 }
@@ -1613,6 +1639,26 @@ Aircraft *ADSBDemodGUI::aircraftForViewRow(int viewRow) const
 {
     QModelIndex index = m_aircraftProxy->mapToSource(m_aircraftProxy->index(viewRow, 0));
     return index.isValid() ? m_aircraftTableModel.aircraftAt(index.row()) : nullptr;
+}
+
+Aircraft *ADSBDemodGUI::selectedTableAircraft() const
+{
+    const QItemSelectionModel *selectionModel = ui->adsbData->selectionModel();
+    if (!selectionModel) {
+        return nullptr;
+    }
+    const QModelIndexList rows = selectionModel->selectedRows();
+    return rows.isEmpty() ? nullptr : aircraftForViewRow(rows.first().row());
+}
+
+void ADSBDemodGUI::clearTableSelection()
+{
+    QItemSelectionModel *selectionModel = ui->adsbData->selectionModel();
+    if (selectionModel)
+    {
+        selectionModel->clearSelection();
+        selectionModel->clearCurrentIndex();
+    }
 }
 
 void ADSBDemodGUI::adsbData_doubleClicked(const QModelIndex& modelIndex)
@@ -2811,7 +2857,7 @@ void ADSBDemodGUI::highlightAircraft(Aircraft *aircraft)
     }
     else
     {
-        ui->adsbData->clearSelection();
+        clearTableSelection();
     }
 }
 
@@ -3085,6 +3131,7 @@ ADSBDemodGUI::ADSBDemodGUI(PluginAPI* pluginAPI, DeviceUISet *deviceUISet, Baseb
     m_trackAircraft(nullptr),
     m_aircraftInfo(nullptr),
     m_loadingData(false),
+    m_updatingAircraftList(false),
     m_airportModel(this),
     m_airspaceModel(this),
     m_highlightAircraft(nullptr),
@@ -3228,9 +3275,6 @@ ADSBDemodGUI::ADSBDemodGUI(PluginAPI* pluginAPI, DeviceUISet *deviceUISet, Baseb
     ui->channelPower->setFixedSize(
         ui->channelPower->fontMetrics().horizontalAdvance("-100.0 dB") + 2,
         ui->channelPower->sizeHint().height());
-
-    connect(ui->adsbData, &QTableView::clicked, this, &ADSBDemodGUI::adsbData_clicked);
-    connect(ui->adsbData, &QTableView::doubleClicked, this, &ADSBDemodGUI::adsbData_doubleClicked);
 
     // Set size of airline icons
     ui->adsbData->setIconSize(QSize(85, 20));
@@ -4476,7 +4520,7 @@ void ADSBDemodGUI::makeUIConnections()
     QObject::connect(ui->chipsThreshold, &QDial::valueChanged, this, &ADSBDemodGUI::on_chipsThreshold_valueChanged);
     QObject::connect(ui->phaseSteps, &QDial::valueChanged, this, &ADSBDemodGUI::on_phaseSteps_valueChanged);
     QObject::connect(ui->tapsPerPhase, &QDial::valueChanged, this, &ADSBDemodGUI::on_tapsPerPhase_valueChanged);
-    QObject::connect(ui->adsbData, &QTableView::clicked, this, &ADSBDemodGUI::adsbData_clicked);
+    QObject::connect(ui->adsbData->selectionModel(), &QItemSelectionModel::selectionChanged, this, &ADSBDemodGUI::adsbData_selectionChanged);
     QObject::connect(ui->adsbData, &QTableView::doubleClicked, this, &ADSBDemodGUI::adsbData_doubleClicked);
     QObject::connect(ui->spb, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &ADSBDemodGUI::on_spb_currentIndexChanged);
     QObject::connect(ui->demodModeS, &ButtonSwitch::clicked, this, &ADSBDemodGUI::on_demodModeS_clicked);
