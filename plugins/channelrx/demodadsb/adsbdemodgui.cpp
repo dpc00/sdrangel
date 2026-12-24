@@ -1706,13 +1706,19 @@ void ADSBDemodGUI::adsbData_doubleClicked(const QModelIndex& modelIndex)
 // Columns in table reordered
 void ADSBDemodGUI::adsbData_sectionMoved(int logicalIndex, int oldVisualIndex, int newVisualIndex)
 {
+    (void) logicalIndex;
     (void) oldVisualIndex;
+    (void) newVisualIndex;
     // While a layout is being applied the moves are ours; taking them as the user's would
     // record the intermediate order rather than the one asked for.
     if (m_applyingColumnLayout) {
         return;
     }
-    m_settings.m_columnIndexes[logicalIndex] = newVisualIndex;
+    // A drag shifts every column between the old and new position, not just the dragged one.
+    QHeaderView *header = ui->adsbData->horizontalHeader();
+    for (int i = 0; i < ADSBDEMOD_COLUMNS; i++) {
+        m_settings.m_columnIndexes[i] = header->visualIndex(i);
+    }
     if (m_doApplySettings && m_columnLayoutReady)
     {
         m_saveColumnLayoutTimer.start();
@@ -2033,23 +2039,28 @@ bool ADSBDemodGUI::applySavedColumnLayout()
         return false;
     }
 
-    // Reject a corrupt layout rather than feeding bad indexes to moveSection
-    bool seen[ADSBDEMOD_COLUMNS] = {false};
+    // Older builds recorded only the column that was dragged, so the saved order can contain
+    // duplicate visual indexes. Normalise it by (saved position, logical column) instead of
+    // discarding the saved layout - the chosen columns, widths and grouping are still valid.
+    QVector<QPair<int, int>> sortedOrder;
+    sortedOrder.reserve(ADSBDEMOD_COLUMNS);
     for (int i = 0; i < ADSBDEMOD_COLUMNS; i++)
     {
-        int visual = order[i].toInt();
-        if ((visual < 0) || (visual >= ADSBDEMOD_COLUMNS) || seen[visual]) {
-            return false;
-        }
-        seen[visual] = true;
+        sortedOrder.append(qMakePair(order[i].toInt(), i));
     }
+    std::sort(sortedOrder.begin(), sortedOrder.end(), [](const QPair<int, int>& a, const QPair<int, int>& b) {
+        return (a.first != b.first) ? (a.first < b.first) : (a.second < b.second);
+    });
 
     QHeaderView *header = ui->adsbData->horizontalHeader();
     m_applyingColumnLayout = true;
 
+    for (int visual = 0; visual < ADSBDEMOD_COLUMNS; visual++) {
+        m_settings.m_columnIndexes[sortedOrder[visual].second] = visual;
+    }
+
     for (int i = 0; i < ADSBDEMOD_COLUMNS; i++)
     {
-        m_settings.m_columnIndexes[i] = order[i].toInt();
         m_settings.m_columnHideIfEmpty[i] = (i < hideEmpty.count()) && (hideEmpty[i] == "1");
         bool hiddenColumn = (i < hidden.count()) && (hidden[i] == "1");
         int width = (i < widths.count()) ? widths[i].toInt() : -1;
@@ -2120,6 +2131,7 @@ void ADSBDemodGUI::saveColumnLayout()
 {
     QSettings settings;
     settings.beginGroup("ADSBDemodColumns");
+    QHeaderView *header = ui->adsbData->horizontalHeader();
     QStringList order;
     QStringList hidden;
     QStringList hideEmpty;
@@ -2127,6 +2139,10 @@ void ADSBDemodGUI::saveColumnLayout()
 
     for (int i = 0; i < ADSBDEMOD_COLUMNS; i++)
     {
+        // Take the actual header order: recording only the moved column left stale indexes
+        // and duplicate visual positions in the saved layout.
+        m_settings.m_columnIndexes[i] = header->visualIndex(i);
+
         // Visibility is recorded from the settings, not from the header: hide-if-empty hides
         // columns temporarily and that must never be saved as the user's choice.
         const bool userHidden = m_settings.m_columnSizes[i] == 0;

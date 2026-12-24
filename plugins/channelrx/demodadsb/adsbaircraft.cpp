@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <cstdlib>
 
 #include "util/units.h"
 #include "util/aircraft3dmodels.h"
@@ -425,6 +426,12 @@ void ADSBAircraft::setAltitude(int altitudeFt, bool gnss, const QDateTime& dateT
 
 void ADSBAircraft::setVerticalRate(int verticalRate, const ADSBDemodSettings& settings)
 {
+    // ADS-B reports vertical rate in 64 ft/min steps; near level flight the transmitted
+    // value can dither between 0 and +/-64 ft/min from frame to frame. Keep the display
+    // steady around zero without changing real climbs or descents.
+    if (m_verticalRateValid && (std::abs(verticalRate) <= 128) && (std::abs(m_verticalRate) <= 128)) {
+        verticalRate = 0;
+    }
     m_verticalRate = verticalRate;
     m_verticalRateValid = true;
     if (settings.m_siUnits) {
