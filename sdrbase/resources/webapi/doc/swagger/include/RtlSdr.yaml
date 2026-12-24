@@ -87,6 +87,18 @@ RtlSdrSettings:
         target, holds maximum gain and backs off only on clipping/near-full-scale peaks).
       minimum: 0
       maximum: 5
+    gainDistribution:
+      type: integer
+      description: >
+        Gain-distribution plan used by SAGC and the manual gain ladder: 0 Auto (ADS-B: LNA-first;
+        all other profiles and manual gain: equal percentage), 1 equal percentage, 2 equal dB,
+        3 equal step index, 4 LNA/MIX capped at 75 %, 5 capped at 50 %, 6 capped at 25 %,
+        7 LNA then MIX then VGA (max sensitivity), 8 LNA then VGA then MIX,
+        9 MIX then LNA then VGA, 10 MIX then VGA then LNA, 11 VGA then LNA then MIX,
+        12 VGA then MIX then LNA (max front-end headroom). Total gain remains the SAGC/manual
+        target; only the split across the three stages changes.
+      minimum: 0
+      maximum: 12
     agcMode:
       type: integer
       description: >
@@ -218,6 +230,15 @@ RtlSdrSettings:
     lnaVthHigh:
       type: integer
       description: "LNA agc detector threshold high, R82xx register 0x0D bits 7:4 (0..15)."
+    agcClock:
+      type: integer
+      minimum: 0
+      maximum: 2
+      description: >-
+        R820T internal LNA/MIX hardware AGC update clock, R26 (0x1A) bits 5:4 together
+        with R16 (0x10) bit 2: 0 = 1 kHz (R16[2]=0, R26[5:4]=00), 1 = 250 Hz
+        (R16[2]=1, R26[5:4]=11), 2 = 60 Hz (R16[2]=1, R26[5:4]=10, librtlsdr default).
+        Affects only the tuner's built-in LNA and mixer AGC loops, not SAGC or DAGC.
     useReverseAPI:
       description: Synchronize with reverse API (1 for yes, 0 for no)
       type: integer
