@@ -3065,8 +3065,16 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     }
 
     const bool rawOk = rawRegisterAccessForDevice(m_dev);
-    const bool tunerReinitialized = rawOk && settingsKeys.contains("noModMode")
-            && !settings.m_noModMode; // leaving direct sampling re-runs r82xx_init()
+    const int directModeBefore = m_dev ? rtlsdr_get_direct_sampling(m_dev) : 0;
+    // Leaving direct sampling re-runs r82xx_init() inside librtlsdr: either an explicit
+    // noModMode off, or retuning to a normal frequency while the driver's auto direct
+    // sampling is active (R820T below 24 MHz). Its fallback tuner init resets R05/R07/R0C.
+    const bool leavingDirectSampling = !settings.m_noModMode && (directModeBefore != 0)
+            && (settingsKeys.contains("noModMode")
+                || settingsKeys.contains("centerFrequency") || force);
+    const bool tunerReinitialized = rawOk
+            && ( (settingsKeys.contains("noModMode") && !settings.m_noModMode)
+                 || leavingDirectSampling );
 
     // Stock librtlsdr has no raw register access exports. Keep the standard tuning controls
     // and the stock composite gain / tuner AGC working through the ordinary library API; the
@@ -3173,11 +3181,14 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
 
     if (applyCenterFrequency || force)
     {
-        if (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) != 0) {
+        bool tunedOk = (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) == 0);
+        if (!tunedOk) {
             qWarning("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld) failed", deviceCenterFrequency);
-            // Retry after PLL has settled
+            // Retry after PLL has settled; leaving direct sampling may need the driver's
+            // fallback tuner init from the first attempt before the PLL can lock.
             QThread::msleep(5);
-            if (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) != 0) {
+            tunedOk = (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) == 0);
+            if (!tunedOk) {
                 qWarning("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld) failed after retry", deviceCenterFrequency);
                 m_ioErrors++;
                 centerFrequencyOk = false;
@@ -3190,7 +3201,8 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                     }
                 }
             }
-        } else {
+        }
+        if (tunedOk) {
             qDebug("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld)", deviceCenterFrequency);
             retuned = true;
         }

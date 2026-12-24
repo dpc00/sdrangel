@@ -1180,20 +1180,23 @@ static void rtlsdrFreezeSwAgcStages(
 
 // While SAGC remains active it owns the LNA, MIX and VGA stage fields; raw stage edits through
 // the WebAPI or a stale GUI message are ignored (AGC mode bits remain editable so the hardware
-// LNA/MIX AGC checkboxes still work while SAGC is on).
+// LNA/MIX AGC checkboxes still work while SAGC is on). Compare values rather than only watching
+// the keys: a full settings object from an unrelated GUI edit can carry stale stage values
+// without those keys in its changed-key list.
 static void rtlsdrKeepSwAgcStageOwnership(
         RTLSDRSettings& settings,
         const RTLSDRSettings& previous,
         const QStringList& keys)
 {
+    (void) keys;
     const bool wasOn = previous.m_swAgc && !previous.m_agc;
     const bool nowOn = settings.m_swAgc && !settings.m_agc;
     if (!wasOn || !nowOn) {
         return;
     }
-    if (keys.contains(QStringLiteral("lnaGain"))) settings.m_lnaGain = previous.m_lnaGain;
-    if (keys.contains(QStringLiteral("mixGain"))) settings.m_mixGain = previous.m_mixGain;
-    if (keys.contains(QStringLiteral("rtlAgc"))) settings.m_rtlAgc = previous.m_rtlAgc;
+    if (settings.m_lnaGain != previous.m_lnaGain) settings.m_lnaGain = previous.m_lnaGain;
+    if (settings.m_mixGain != previous.m_mixGain) settings.m_mixGain = previous.m_mixGain;
+    if (settings.m_rtlAgc != previous.m_rtlAgc) settings.m_rtlAgc = previous.m_rtlAgc;
 }
 
 int RTLSDRInput::webapiSettingsPutPatch(

@@ -2517,6 +2517,12 @@ void RTLSDRGui::updateRegisterReadback()
     // intermediate test values. Do not let those transient registers drive the controls.
     const bool deSweeping = m_deRequested || m_sampleSource->isDeRunning();
     const bool followChip = !deSweeping && (!m_regEditHold.isValid() || (m_regEditHold.elapsed() >= 600));
+    // While SAGC owns the stages (or the tuner is in direct-sampling standby), the chip's
+    // R05/R07/R0C values are loop/standby state, not the user's manual settings. Display them,
+    // but do not adopt them into m_settings: the next unrelated GUI edit would send them back
+    // as manual stage values and overwrite the user's settings / the SAGC target.
+    const bool adoptChipStages = followChip && !m_settings.m_noModMode
+            && !(m_settings.m_swAgc && !m_settings.m_agc);
 
     // The controls follow the chip whenever it changes on its own - a search stepping through
     // candidates, an API write, a loaded preset - and stay put when it changed because you moved
@@ -2538,8 +2544,10 @@ void RTLSDRGui::updateRegisterReadback()
                 m_cLnaMode->setChecked(agc);
                 frontEndChanged = true;
             }
-            m_settings.m_lnaGain = idx;
-            m_settings.m_lnaGainMode = !agc;
+            if (adoptChipStages) {
+                m_settings.m_lnaGain = idx;
+                m_settings.m_lnaGainMode = !agc;
+            }
         }
         if (followChip) m_lastR05 = r05;
     }
@@ -2557,14 +2565,16 @@ void RTLSDRGui::updateRegisterReadback()
                 m_cMixMode->setChecked(agc);
                 frontEndChanged = true;
             }
-            m_settings.m_mixGain = idx;
-            m_settings.m_mixGainMode = agc;
+            if (adoptChipStages) {
+                m_settings.m_mixGain = idx;
+                m_settings.m_mixGainMode = agc;
+            }
         }
         if (followChip) m_lastR07 = r07;
     }
     if (r0c >= 0)
     {
-        if (followChip && r0c != m_lastR0c)
+        if (followChip && r0c != m_lastR0c && adoptChipStages)
         {
             m_settings.m_vgaMode = (r0c & 0x10) != 0;
         }
