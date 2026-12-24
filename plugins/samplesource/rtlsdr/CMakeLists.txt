@@ -15,6 +15,7 @@ set(rtlsdr_HEADERS
     rtlsdrinput.h
     rtlsdrplugin.h
     rtlsdrsettings.h
+    rtlsdrswagcprofile.h
     rtlsdrwebapiadapter.h
     rtlsdrthread.h
 )

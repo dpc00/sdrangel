@@ -1128,6 +1128,7 @@ static void rtlsdrEnforceStockFallback(
     RTLSDR_STOCK_REVERT(m_swAgcTargetDb, "swAgcTarget")
     RTLSDR_STOCK_REVERT(m_swAgcTargetTenths, "swAgcTarget")
     RTLSDR_STOCK_REVERT(m_swAgcProfile, "swAgcProfile")
+    RTLSDR_STOCK_REVERT(m_swAgcCustom, "swAgcCustom")
     RTLSDR_STOCK_REVERT(m_firProfile, "firProfile")
     RTLSDR_STOCK_REVERT(m_firTaps, "firTaps")
 #undef RTLSDR_STOCK_REVERT
@@ -1218,7 +1219,10 @@ int RTLSDRInput::webapiSettingsPutPatch(
     {
         if (rawOk) {
             if (settings.m_swAgc && !settings.m_agc) {
-                if (settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB) {
+                const bool clipGuard = (settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB)
+                        || ((settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_CUSTOM)
+                            && rtlSdrSwAgcCustomIsClipGuard(settings.m_swAgcCustom));
+                if (clipGuard) {
                     const int pos = rtlSdrAgcLadderPosForGain(settings.m_gain);
                     requestSwAgcGainOverride((float) pos * kRtlSdrAgcLadderStepDb);
                 }
@@ -1386,6 +1390,10 @@ void RTLSDRInput::webapiUpdateDeviceSettings(
             settings.m_swAgcProfile = RTLSDRSettings::SWAGC_PROFILE_COUNT - 1;
         }
     }
+    if (deviceSettingsKeys.contains("swAgcCustom")) {
+        QString *v = response.getRtlSdrSettings()->getSwAgcCustom();
+        settings.m_swAgcCustom = v ? *v : QString();
+    }
     if (deviceSettingsKeys.contains("gainDistribution")) {
         settings.m_gainDistribution = response.getRtlSdrSettings()->getGainDistribution();
         if (settings.m_gainDistribution < RTL_SDR_GAIN_DIST_AUTO) {
@@ -1477,6 +1485,11 @@ void RTLSDRInput::webapiFormatDeviceSettings(
     response.getRtlSdrSettings()->setSwAgc((rawOk && settings.m_swAgc) ? 1 : 0);
     response.getRtlSdrSettings()->setSwAgcTarget(settings.m_swAgcTargetDb);
     response.getRtlSdrSettings()->setSwAgcProfile(settings.m_swAgcProfile);
+    if (response.getRtlSdrSettings()->getSwAgcCustom()) {
+        *response.getRtlSdrSettings()->getSwAgcCustom() = settings.m_swAgcCustom;
+    } else {
+        response.getRtlSdrSettings()->setSwAgcCustom(new QString(settings.m_swAgcCustom));
+    }
     response.getRtlSdrSettings()->setGainDistribution(settings.m_gainDistribution);
     response.getRtlSdrSettings()->setAgcMode(rawOk ? settings.m_agcMode : (int) RTLSDRSettings::AGC_MODE_OFF);
     response.getRtlSdrSettings()->setShowControls(settings.m_showControls);
@@ -1670,6 +1683,13 @@ void RTLSDRInput::webapiReverseSendSettings(const QList<QString>& deviceSettings
     }
     if (deviceSettingsKeys.contains("swAgcProfile") || force) {
         swgRtlSdrSettings->setSwAgcProfile(settings.m_swAgcProfile);
+    }
+    if (deviceSettingsKeys.contains("swAgcCustom") || force) {
+        if (swgRtlSdrSettings->getSwAgcCustom()) {
+            *swgRtlSdrSettings->getSwAgcCustom() = settings.m_swAgcCustom;
+        } else {
+            swgRtlSdrSettings->setSwAgcCustom(new QString(settings.m_swAgcCustom));
+        }
     }
     if (deviceSettingsKeys.contains("gainDistribution") || force) {
         swgRtlSdrSettings->setGainDistribution(settings.m_gainDistribution);

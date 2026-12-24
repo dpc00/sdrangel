@@ -24,6 +24,7 @@
 #include <QString>
 #include <QList>
 #include "rtlsdrgainmap.h"
+#include "rtlsdrswagcprofile.h"
 
 struct RTLSDRSettings {
 	typedef enum {
@@ -81,9 +82,11 @@ struct RTLSDRSettings {
 		SWAGC_PROFILE_SSB = 3,          //!< SSB voice (fast attack, slow release)
 		SWAGC_PROFILE_DAGC = 4,         //!< matches measured DAGC response (~45 ms attack, ~75 ms release)
 		SWAGC_PROFILE_ADSB = 5,         //!< ADS-B clip guard: tracks peak headroom near full scale and backs off on clipping
-		SWAGC_PROFILE_COUNT = 6
+		SWAGC_PROFILE_CUSTOM = 6,       //!< user-editable profile (m_swAgcCustom)
+		SWAGC_PROFILE_COUNT = 7
 	} swAgcProfile_t;
 	int m_swAgcProfile;  //!< SAGC loop constants profile (swAgcProfile_t)
+	QString m_swAgcCustom; //!< Custom SAGC profile parameters; packed key=value string
 	float m_swAgcGainDb; //!< last SAGC overall gain in dB; restored as the reopen/reload starting value (-1 = unset)
 	int m_gainDistribution; //!< SAGC/manual ladder stage allocation plan (RtlSdrGainDist)
 	// AGC algorithm selector. Each algorithm we have tested stays available, so a mode that

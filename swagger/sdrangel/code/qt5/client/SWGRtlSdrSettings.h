@@ -146,6 +146,9 @@ public:
     qint32 getSwAgcProfile();
     void setSwAgcProfile(qint32 swAgcProfile);
 
+    QString* getSwAgcCustom();
+    void setSwAgcCustom(QString* sw_agc_custom);
+
     qint32 getGainDistribution();
     void setGainDistribution(qint32 gainDistribution);
 
@@ -287,6 +290,9 @@ private:
 
     qint32 swAgcProfile;
     bool m_swAgcProfile_isSet;
+
+    QString* sw_agc_custom;
+    bool m_swAgcCustom_isSet;
 
     qint32 gainDistribution;
     bool m_gainDistribution_isSet;

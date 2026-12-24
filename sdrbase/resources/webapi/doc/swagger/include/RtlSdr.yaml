@@ -84,9 +84,19 @@ RtlSdrSettings:
         release), 1 NFM (80/350/650 ms), 2 AM broadcast (1 s average, 600 ms attack, 1100 ms
         release), 3 Ham SSB (100 ms average, 300 ms attack, 700 ms release), 4 DAGC match
         (50 ms average, 400 ms attack, 500 ms release), 5 ADS-B clip guard (ignores the RMS
-        target, holds maximum gain and backs off only on clipping/near-full-scale peaks).
+        target, holds maximum gain and backs off only on clipping/near-full-scale peaks),
+        6 Custom (parameters from swAgcCustom: RMS target loop or peak/clip guard loop).
       minimum: 0
-      maximum: 5
+      maximum: 6
+    swAgcCustom:
+      type: string
+      description: >-
+        Custom SAGC profile parameters when swAgcProfile = 6, semicolon-separated key=value
+        pairs: mode (0 RMS target loop, 1 peak/clip guard loop), rmsTau, attack, release (ms),
+        deadband (dB), maxStep (dB), clipBackoff (dB), clipThreshold (%), peakGuard (dBFS),
+        targetPeak (dBFS), peakDecay (dB/step), maxRise (dB/step), riseGain, holdoff (steps).
+        Missing or malformed values fall back to defaults; values are clamped to safe ranges.
+        The same parameters are edited by the Custom SAGC profile dialog.
     gainDistribution:
       type: integer
       description: >

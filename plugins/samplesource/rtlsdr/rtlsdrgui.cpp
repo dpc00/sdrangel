@@ -651,6 +651,315 @@ private:
     QTimer m_chipTimer;
 };
 
+// Editor for the user-defined SAGC profile. It exposes every constant used by the two built-in
+// control laws (RMS target loop and peak/clip guard loop), including the clip-guard constants
+// that were previously hard-coded in rtlsdrclipguard.h. The profile is stored in a single
+// semicolon-separated parameter string so it round-trips through presets and the WebAPI.
+class SwAgcCustomEditorDialog : public QDialog
+{
+public:
+    SwAgcCustomEditorDialog(const RtlSdrSwAgcCustomProfile &initial,
+                            std::function<void(const RtlSdrSwAgcCustomProfile &)> applyFn,
+                            QWidget *parent = nullptr)
+        : QDialog(parent), m_apply(std::move(applyFn))
+    {
+        setWindowTitle(tr("RTL-SDR Custom Software AGC Profile"));
+        setModal(true);
+        resize(760, 640);
+
+        QVBoxLayout *root = new QVBoxLayout(this);
+
+        QGroupBox *lawBox = new QGroupBox(tr("Control law"), this);
+        QGridLayout *lawGrid = new QGridLayout(lawBox);
+        m_mode = new QComboBox(lawBox);
+        m_mode->addItem(tr("RMS target loop"));
+        m_mode->addItem(tr("Peak / clip guard loop"));
+        m_mode->setToolTip(tr("RMS target loop: drives the measured 20 ms RMS toward swAgcTarget and backs off on clipping. Peak / clip guard loop: ignores the RMS target, backs off on clipping or a guard peak, and slowly climbs toward a peak target."));
+        lawGrid->addWidget(new QLabel(tr("Loop type"), lawBox), 0, 0);
+        lawGrid->addWidget(m_mode, 0, 1, 1, 2);
+        QLabel *lawNote = new QLabel(tr("Both laws run on the same ~20 ms control step and drive the R820T VAGC pin through the RTL2832U IF_AGC_MAN word. In RMS mode the target is the swAgcTarget control; in peak/clip guard mode swAgcTarget is ignored."), lawBox);
+        lawNote->setWordWrap(true);
+        lawNote->setStyleSheet(QStringLiteral("QLabel { color: rgb(170, 170, 170); }"));
+        lawGrid->addWidget(lawNote, 1, 0, 1, 3);
+        root->addWidget(lawBox);
+
+        QGroupBox *clipBox = new QGroupBox(tr("Clipping response (common)"), this);
+        QGridLayout *clipGrid = new QGridLayout(clipBox);
+        m_clipBackoff = makeDoubleSpin(clipBox, 0.0, 40.0, 2, 0.1, tr(" dB"),
+            tr("Gain drop on a clip event. RMS loop: one-step backoff above the clip threshold. Peak/clip guard: backoff on any clipped sample or a guard peak."));
+        m_clipThreshold = makeDoubleSpin(clipBox, 0.0, 100.0, 3, 0.01, tr(" %"),
+            tr("RMS loop only: clip percentage above which a backoff is applied (built-in RMS profiles use 0.1%). Ignored by the peak / clip guard loop."));
+        clipGrid->addWidget(new QLabel(tr("Clip backoff"), clipBox), 0, 0);
+        clipGrid->addWidget(m_clipBackoff, 0, 1);
+        clipGrid->addWidget(new QLabel(tr("RMS clip threshold"), clipBox), 1, 0);
+        clipGrid->addWidget(m_clipThreshold, 1, 1);
+        root->addWidget(clipBox);
+
+        m_rmsBox = new QGroupBox(tr("RMS target loop"), this);
+        QGridLayout *rmsGrid = new QGridLayout(m_rmsBox);
+        m_rmsTau = makeDoubleSpin(m_rmsBox, 1.0, 5000.0, 1, 10.0, tr(" ms"),
+            tr("Time constant of the measured RMS level average."));
+        m_attack = makeDoubleSpin(m_rmsBox, 1.0, 5000.0, 1, 10.0, tr(" ms"),
+            tr("Gain reduction time constant when the level is above target."));
+        m_release = makeDoubleSpin(m_rmsBox, 1.0, 5000.0, 1, 10.0, tr(" ms"),
+            tr("Gain increase time constant when the level is below target."));
+        m_deadband = makeDoubleSpin(m_rmsBox, 0.0, 20.0, 3, 0.01, tr(" dB"),
+            tr("Error band ignored before moving the gain. A small deadband prevents constant dithering; too large freezes the loop."));
+        m_maxStep = makeDoubleSpin(m_rmsBox, 0.01, 20.0, 3, 0.05, tr(" dB"),
+            tr("Maximum gain change per 20 ms control step."));
+        rmsGrid->addWidget(new QLabel(tr("RMS averaging"), m_rmsBox), 0, 0);
+        rmsGrid->addWidget(m_rmsTau, 0, 1);
+        rmsGrid->addWidget(new QLabel(tr("Attack time"), m_rmsBox), 1, 0);
+        rmsGrid->addWidget(m_attack, 1, 1);
+        rmsGrid->addWidget(new QLabel(tr("Release time"), m_rmsBox), 2, 0);
+        rmsGrid->addWidget(m_release, 2, 1);
+        rmsGrid->addWidget(new QLabel(tr("Deadband"), m_rmsBox), 3, 0);
+        rmsGrid->addWidget(m_deadband, 3, 1);
+        rmsGrid->addWidget(new QLabel(tr("Max step"), m_rmsBox), 4, 0);
+        rmsGrid->addWidget(m_maxStep, 4, 1);
+        root->addWidget(m_rmsBox);
+
+        m_guardBox = new QGroupBox(tr("Peak / clip guard loop"), this);
+        QGridLayout *guardGrid = new QGridLayout(m_guardBox);
+        m_peakGuard = makeDoubleSpin(m_guardBox, -60.0, 0.0, 2, 0.1, tr(" dBFS"),
+            tr("A step peak at or above this level triggers a backoff (built-in ADS-B profile uses -1 dBFS; any ADC clipped sample always triggers it)."));
+        m_targetPeak = makeDoubleSpin(m_guardBox, -120.0, 0.0, 2, 0.1, tr(" dBFS"),
+            tr("Headroom target the slow upward crawl aims for (built-in ADS-B profile uses -6.5 dBFS)."));
+        m_peakDecay = makeDoubleSpin(m_guardBox, 0.0, 10.0, 4, 0.001, tr(" dB/step"),
+            tr("Slow release of the remembered recent peak per 20 ms step (0.004 dB/step is about 0.2 dB/s)."));
+        m_maxRise = makeDoubleSpin(m_guardBox, 0.0, 20.0, 4, 0.01, tr(" dB/step"),
+            tr("Maximum upward gain crawl per 20 ms step (0.266667 dB/step is 20 dB over 15 s)."));
+        m_riseGain = makeDoubleSpin(m_guardBox, 0.0, 1.0, 3, 0.01, QString(),
+            tr("Fraction of the remaining peak headroom added per step when close to the target peak."));
+        m_holdoff = new QSpinBox(m_guardBox);
+        m_holdoff->setRange(0, 1000);
+        m_holdoff->setSuffix(tr(" steps"));
+        m_holdoff->setToolTip(tr("Post-backoff steps (~20 ms each) before upward crawl resumes; clipping still acts during the holdoff."));
+        guardGrid->addWidget(new QLabel(tr("Guard peak"), m_guardBox), 0, 0);
+        guardGrid->addWidget(m_peakGuard, 0, 1);
+        guardGrid->addWidget(new QLabel(tr("Target peak"), m_guardBox), 1, 0);
+        guardGrid->addWidget(m_targetPeak, 1, 1);
+        guardGrid->addWidget(new QLabel(tr("Peak release"), m_guardBox), 2, 0);
+        guardGrid->addWidget(m_peakDecay, 2, 1);
+        guardGrid->addWidget(new QLabel(tr("Max rise"), m_guardBox), 3, 0);
+        guardGrid->addWidget(m_maxRise, 3, 1);
+        guardGrid->addWidget(new QLabel(tr("Rise gain"), m_guardBox), 4, 0);
+        guardGrid->addWidget(m_riseGain, 4, 1);
+        guardGrid->addWidget(new QLabel(tr("Holdoff"), m_guardBox), 5, 0);
+        guardGrid->addWidget(m_holdoff, 5, 1);
+        root->addWidget(m_guardBox);
+
+        m_summary = new QLabel(QStringLiteral("--"), this);
+        m_summary->setWordWrap(true);
+        m_summary->setStyleSheet(QStringLiteral("QLabel { color: rgb(180, 180, 180); }"));
+        root->addWidget(m_summary);
+
+        QGroupBox *fileBox = new QGroupBox(tr("Presets and files"), this);
+        QHBoxLayout *fileLayout = new QHBoxLayout(fileBox);
+        QPushButton *defaultButton = new QPushButton(tr("Defaults"), fileBox);
+        QPushButton *fmButton = new QPushButton(tr("Copy FM"), fileBox);
+        QPushButton *adsbButton = new QPushButton(tr("Copy ADS-B guard"), fileBox);
+        QPushButton *loadButton = new QPushButton(tr("Load..."), fileBox);
+        QPushButton *saveButton = new QPushButton(tr("Save..."), fileBox);
+        fileLayout->addWidget(defaultButton);
+        fileLayout->addWidget(fmButton);
+        fileLayout->addWidget(adsbButton);
+        fileLayout->addStretch(1);
+        fileLayout->addWidget(loadButton);
+        fileLayout->addWidget(saveButton);
+        root->addWidget(fileBox);
+
+        m_status = new QLabel(QStringLiteral(" "), this);
+        m_status->setWordWrap(true);
+        m_status->setStyleSheet(QStringLiteral("QLabel { color: rgb(220, 200, 120); }"));
+        root->addWidget(m_status);
+
+        QHBoxLayout *bottom = new QHBoxLayout();
+        bottom->addStretch(1);
+        QPushButton *applyButton = new QPushButton(tr("Apply (Custom)"), this);
+        QPushButton *closeButton = new QPushButton(tr("Close"), this);
+        bottom->addWidget(applyButton);
+        bottom->addWidget(closeButton);
+        root->addLayout(bottom);
+
+        connect(m_mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateEnabled(); });
+        QList<QDoubleSpinBox*> allSpins = {m_clipBackoff, m_clipThreshold, m_rmsTau, m_attack, m_release,
+                m_deadband, m_maxStep, m_peakGuard, m_targetPeak, m_peakDecay, m_maxRise, m_riseGain};
+        for (QDoubleSpinBox *sb : allSpins) {
+            connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double) { updateSummary(); });
+        }
+        connect(m_holdoff, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) { updateSummary(); });
+
+        connect(defaultButton, &QPushButton::clicked, this, [this]() {
+            setProfile(RtlSdrSwAgcCustomProfile::defaults());
+            setStatus(tr("Loaded the default custom profile."));
+        });
+        connect(fmButton, &QPushButton::clicked, this, [this]() {
+            RtlSdrSwAgcCustomProfile p = RtlSdrSwAgcCustomProfile::defaults();
+            p.mode = RtlSdrSwAgcCustomProfile::MODE_RMS;
+            p.rmsTauMs = 60.0; p.attackTauMs = 400.0; p.releaseTauMs = 550.0;
+            p.deadbandDb = 0.05; p.maxStepDb = 0.8; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
+            setProfile(p);
+            setStatus(tr("Copied the FM broadcast RMS constants."));
+        });
+        connect(adsbButton, &QPushButton::clicked, this, [this]() {
+            RtlSdrSwAgcCustomProfile p = RtlSdrSwAgcCustomProfile::defaults();
+            p.mode = RtlSdrSwAgcCustomProfile::MODE_CLIP_GUARD;
+            p.clipBackoffDb = 2.0;
+            p.peakGuardDb = -1.0; p.targetPeakDb = -6.5; p.holdoffSteps = 8;
+            p.peakDecayPerStepDb = 0.004; p.maxRiseStepDb = 20.0 / 750.0; p.riseGain = 0.2;
+            setProfile(p);
+            setStatus(tr("Copied the ADS-B clip guard constants."));
+        });
+        connect(loadButton, &QPushButton::clicked, this, [this]() {
+            const QString path = QFileDialog::getOpenFileName(
+                this, tr("Load custom SAGC profile"), QString(),
+                tr("SAGC profile files (*.txt *.csv);;All files (*)"));
+            if (path.isEmpty()) return;
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                setStatus(tr("Load failed: %1").arg(file.errorString()));
+                return;
+            }
+            const QString text = QString::fromUtf8(file.readAll());
+            setProfile(RtlSdrSwAgcCustomProfile::parse(text));
+            setStatus(tr("Loaded custom SAGC profile from %1").arg(path));
+        });
+        connect(saveButton, &QPushButton::clicked, this, [this]() {
+            const QString path = QFileDialog::getSaveFileName(
+                this, tr("Save custom SAGC profile"), QString(),
+                tr("SAGC profile files (*.txt *.csv);;All files (*)"));
+            if (path.isEmpty()) return;
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                setStatus(tr("Save failed: %1").arg(file.errorString()));
+                return;
+            }
+            QTextStream out(&file);
+            out << "# RTL-SDR custom SAGC profile\n";
+            out << "# mode: 0 RMS target loop, 1 peak/clip guard loop\n";
+            out << readProfile().toString() << "\n";
+            setStatus(tr("Saved custom SAGC profile to %1").arg(path));
+        });
+        connect(applyButton, &QPushButton::clicked, this, [this]() {
+            const RtlSdrSwAgcCustomProfile p = readProfile();
+            if (m_apply) m_apply(p);
+            setStatus(tr("Applied the custom profile and selected Custom in the SAGC profile list."));
+        });
+        connect(closeButton, &QPushButton::clicked, this, [this]() { accept(); });
+
+        setProfile(initial);
+    }
+
+private:
+    QDoubleSpinBox *makeDoubleSpin(QWidget *parent, double min, double max, int decimals,
+                                   double step, const QString &suffix, const QString &tip)
+    {
+        QDoubleSpinBox *sb = new QDoubleSpinBox(parent);
+        sb->setRange(min, max);
+        sb->setDecimals(decimals);
+        sb->setSingleStep(step);
+        sb->setSuffix(suffix);
+        sb->setToolTip(tip);
+        sb->setMinimumWidth(130);
+        return sb;
+    }
+
+    RtlSdrSwAgcCustomProfile readProfile() const
+    {
+        RtlSdrSwAgcCustomProfile p;
+        p.mode = m_mode->currentIndex() == 1 ? RtlSdrSwAgcCustomProfile::MODE_CLIP_GUARD
+                                             : RtlSdrSwAgcCustomProfile::MODE_RMS;
+        p.rmsTauMs = m_rmsTau->value();
+        p.attackTauMs = m_attack->value();
+        p.releaseTauMs = m_release->value();
+        p.deadbandDb = m_deadband->value();
+        p.maxStepDb = m_maxStep->value();
+        p.clipBackoffDb = m_clipBackoff->value();
+        p.clipThresholdPct = m_clipThreshold->value();
+        p.peakGuardDb = m_peakGuard->value();
+        p.targetPeakDb = m_targetPeak->value();
+        p.peakDecayPerStepDb = m_peakDecay->value();
+        p.maxRiseStepDb = m_maxRise->value();
+        p.riseGain = m_riseGain->value();
+        p.holdoffSteps = m_holdoff->value();
+        p.clamp();
+        return p;
+    }
+
+    void setProfile(const RtlSdrSwAgcCustomProfile &p)
+    {
+        const RtlSdrSwAgcCustomProfile v = [&]() { RtlSdrSwAgcCustomProfile q = p; q.clamp(); return q; }();
+        m_mode->setCurrentIndex(v.mode == RtlSdrSwAgcCustomProfile::MODE_CLIP_GUARD ? 1 : 0);
+        m_rmsTau->setValue(v.rmsTauMs);
+        m_attack->setValue(v.attackTauMs);
+        m_release->setValue(v.releaseTauMs);
+        m_deadband->setValue(v.deadbandDb);
+        m_maxStep->setValue(v.maxStepDb);
+        m_clipBackoff->setValue(v.clipBackoffDb);
+        m_clipThreshold->setValue(v.clipThresholdPct);
+        m_peakGuard->setValue(v.peakGuardDb);
+        m_targetPeak->setValue(v.targetPeakDb);
+        m_peakDecay->setValue(v.peakDecayPerStepDb);
+        m_maxRise->setValue(v.maxRiseStepDb);
+        m_riseGain->setValue(v.riseGain);
+        m_holdoff->setValue(v.holdoffSteps);
+        updateEnabled();
+        updateSummary();
+    }
+
+    void updateEnabled()
+    {
+        const bool rms = m_mode->currentIndex() == 0;
+        m_rmsBox->setEnabled(rms);
+        m_clipThreshold->setEnabled(rms);
+        m_guardBox->setEnabled(!rms);
+    }
+
+    void updateSummary()
+    {
+        const RtlSdrSwAgcCustomProfile p = readProfile();
+        if (p.mode == RtlSdrSwAgcCustomProfile::MODE_RMS) {
+            m_summary->setText(tr("RMS loop: average %1 ms, attack %2 ms, release %3 ms, deadband %4 dB, max step %5 dB, clip backoff %6 dB above %7% clip.")
+                .arg(p.rmsTauMs, 0, 'f', 1).arg(p.attackTauMs, 0, 'f', 1)
+                .arg(p.releaseTauMs, 0, 'f', 1).arg(p.deadbandDb, 0, 'f', 3)
+                .arg(p.maxStepDb, 0, 'f', 3).arg(p.clipBackoffDb, 0, 'f', 2)
+                .arg(p.clipThresholdPct, 0, 'f', 3));
+        } else {
+            m_summary->setText(tr("Peak / clip guard: guard %1 dBFS, target %2 dBFS, backoff %3 dB, holdoff %4 steps (%5 ms), max rise %6 dB/s, rise gain %7.")
+                .arg(p.peakGuardDb, 0, 'f', 2).arg(p.targetPeakDb, 0, 'f', 2)
+                .arg(p.clipBackoffDb, 0, 'f', 2).arg(p.holdoffSteps)
+                .arg(p.holdoffSteps * 20).arg(p.maxRiseStepDb * 50.0, 0, 'f', 3)
+                .arg(p.riseGain, 0, 'f', 3));
+        }
+    }
+
+    void setStatus(const QString &text)
+    {
+        m_status->setText(text);
+    }
+
+    std::function<void(const RtlSdrSwAgcCustomProfile &)> m_apply;
+    QComboBox *m_mode = nullptr;
+    QDoubleSpinBox *m_clipBackoff = nullptr;
+    QDoubleSpinBox *m_clipThreshold = nullptr;
+    QDoubleSpinBox *m_rmsTau = nullptr;
+    QDoubleSpinBox *m_attack = nullptr;
+    QDoubleSpinBox *m_release = nullptr;
+    QDoubleSpinBox *m_deadband = nullptr;
+    QDoubleSpinBox *m_maxStep = nullptr;
+    QDoubleSpinBox *m_peakGuard = nullptr;
+    QDoubleSpinBox *m_targetPeak = nullptr;
+    QDoubleSpinBox *m_peakDecay = nullptr;
+    QDoubleSpinBox *m_maxRise = nullptr;
+    QDoubleSpinBox *m_riseGain = nullptr;
+    QSpinBox *m_holdoff = nullptr;
+    QGroupBox *m_rmsBox = nullptr;
+    QGroupBox *m_guardBox = nullptr;
+    QLabel *m_summary = nullptr;
+    QLabel *m_status = nullptr;
+};
+
 } // namespace
 
 RTLSDRGui::RTLSDRGui(DeviceUISet *deviceUISet, QWidget* parent) :
@@ -936,10 +1245,12 @@ void RTLSDRGui::displayGains()
         ui->gain->setSingleStep(1);    // 0.01 dB
         ui->gain->setPageStep(100);    // 1.00 dB
         const bool clipGuardOverride = m_settings.m_swAgc
-                && m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB;
+                && ((m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB)
+                    || ((m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_CUSTOM)
+                        && rtlSdrSwAgcCustomIsClipGuard(m_settings.m_swAgcCustom)));
         ui->gain->setEnabled(!m_settings.m_swAgc || clipGuardOverride);
         ui->gain->setToolTip(clipGuardOverride
-                ? tr("ADS-B clip guard active: moving the main Gain slider overrides/reseeds the SAGC VGA gain and resets the clip-guard peak tracker; hardware AGC stages stay in control.")
+                ? tr("Peak/clip guard active: moving the main Gain slider overrides/reseeds the SAGC VGA gain and resets the clip-guard peak tracker; hardware AGC stages stay in control.")
                 : tr("Tuner gain ladder. With SAGC active the loop owns the gain."));
         ui->gain->setValue(pos);
         return;
@@ -1145,8 +1456,10 @@ void RTLSDRGui::applyGainStaircase(int pos)
 
     int gain = 0, lna = 0, mix = 0, vgaWord = 0;
     if (m_settings.m_swAgc) {
-        if (m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
-                && pos >= 0 && pos < kRtlSdrAgcLadderSize) {
+        const bool clipGuard = (m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB)
+                || ((m_settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_CUSTOM)
+                    && rtlSdrSwAgcCustomIsClipGuard(m_settings.m_swAgcCustom));
+        if (clipGuard && pos >= 0 && pos < kRtlSdrAgcLadderSize) {
             // ADS-B clip guard tracks peak headroom: the main Gain slider stays
             // active as a controlled override/reseed of the SAGC gain. Hardware AGC stages
             // remain under their own control because the SAGC apply path skips them.
@@ -1816,7 +2129,8 @@ void RTLSDRGui::setupRegisterPanel()
     });
 
     // SAGC loop constants profile: the target slider above remains the per-signal level trim;
-    // this selector changes the averaging, attack/release and deadband constants.
+    // this selector changes the averaging, attack/release and deadband constants, or selects the
+    // editable Custom profile (parameters set in the editor dialog).
     feGrid->addWidget(new QLabel(tr("SAGC profile"), feBox), 2, 0);
     m_comboSwAgcProfile = new QComboBox(feBox);
     m_comboSwAgcProfile->addItem(tr("FM broadcast"));
@@ -1825,13 +2139,54 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboSwAgcProfile->addItem(tr("Ham SSB"));
     m_comboSwAgcProfile->addItem(tr("DAGC match"));
     m_comboSwAgcProfile->addItem(tr("ADS-B clip guard"));
+    m_comboSwAgcProfile->addItem(tr("Custom..."));
     m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
-    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and regulates peak headroom: it starts at the current gain (no gain jump), drops the VGA word by the equivalent of 2 dB reference whenever any sample clips or a 20 ms step peak reaches -1 dBFS (clipping always acts, even during the holdoff), holds off briefly for the write to settle, and otherwise moves gain smoothly upward at 20 dB per 15 s (~1.33 dB/s) toward a recent-peak target of -6.5 dBFS with a slow ~0.2 dB/s peak release so it does not climb straight back into clipping. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS."));
-    feGrid->addWidget(m_comboSwAgcProfile, 2, 1, 1, 2);
+    m_comboSwAgcProfile->setToolTip(tr("SAGC loop constants: averaging time, attack/release time constants and deadband. FM broadcast: 60 ms average, 400 ms attack, 550 ms release; NFM: 80/350/650 ms; AM broadcast: 1 s average, 600 ms attack, 1100 ms release; Ham SSB: 100 ms average, 300 ms attack, 700 ms release; DAGC match: 50 ms average, 400 ms attack, 500 ms release. ADS-B clip guard ignores the RMS target and regulates peak headroom: it starts at the current gain (no gain jump), drops the VGA word by the equivalent of 2 dB reference whenever any sample clips or a 20 ms step peak reaches -1 dBFS (clipping always acts, even during the holdoff), holds off briefly for the write to settle, and otherwise moves gain smoothly upward at 20 dB per 15 s (~1.33 dB/s) toward a recent-peak target of -6.5 dBFS with a slow ~0.2 dB/s peak release so it does not climb straight back into clipping. Deadband is 0.05 dB (0.1 dB for AM), so tenths-of-a-dB target changes take effect; the measured DAGC setpoint is about -11.7 dBFS. Custom uses the parameters from the Custom SAGC profile editor."));
+    QWidget *swAgcProfileRow = new QWidget(feBox);
+    QHBoxLayout *swAgcProfileLayout = new QHBoxLayout(swAgcProfileRow);
+    swAgcProfileLayout->setContentsMargins(0, 0, 0, 0);
+    swAgcProfileLayout->setSpacing(4);
+    swAgcProfileLayout->addWidget(m_comboSwAgcProfile, 1);
+    m_swAgcEditButton = new QPushButton(tr("Editor..."), swAgcProfileRow);
+    m_swAgcEditButton->setFixedHeight(21);
+    m_swAgcEditButton->setToolTip(tr("Open the custom SAGC profile editor: choose the RMS target loop or the peak/clip guard loop and edit its averaging, attack/release, deadband, clip and guard parameters; load/save the profile."));
+    swAgcProfileLayout->addWidget(m_swAgcEditButton);
+    feGrid->addWidget(swAgcProfileRow, 2, 1, 1, 2);
     connect(m_comboSwAgcProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
-        m_settings.m_swAgcProfile = idx;
-        m_settingsKeys.append("swAgcProfile");
-        sendSettings();
+        bool changed = false;
+        if (idx == (int) RTLSDRSettings::SWAGC_PROFILE_CUSTOM) {
+            const RtlSdrSwAgcCustomProfile p = RtlSdrSwAgcCustomProfile::parse(m_settings.m_swAgcCustom);
+            const QString canonical = p.toString();
+            if (canonical != m_settings.m_swAgcCustom) {
+                m_settings.m_swAgcCustom = canonical;
+                m_settingsKeys.append("swAgcCustom");
+                changed = true;
+            }
+        }
+        if (m_settings.m_swAgcProfile != idx) {
+            m_settings.m_swAgcProfile = idx;
+            m_settingsKeys.append("swAgcProfile");
+            changed = true;
+        }
+        if (changed) sendSettings();
+    });
+    connect(m_swAgcEditButton, &QPushButton::clicked, this, [this]() {
+        const RtlSdrSwAgcCustomProfile initial = RtlSdrSwAgcCustomProfile::parse(m_settings.m_swAgcCustom);
+        SwAgcCustomEditorDialog dialog(
+            initial,
+            [this](const RtlSdrSwAgcCustomProfile &p) {
+                m_settings.m_swAgcCustom = p.toString();
+                m_settingsKeys.append("swAgcCustom");
+                m_settings.m_swAgcProfile = (int) RTLSDRSettings::SWAGC_PROFILE_CUSTOM;
+                m_settingsKeys.append("swAgcProfile");
+                if (m_comboSwAgcProfile) {
+                    const QSignalBlocker b(m_comboSwAgcProfile);
+                    m_comboSwAgcProfile->setCurrentIndex((int) RTLSDRSettings::SWAGC_PROFILE_CUSTOM);
+                }
+                sendSettings();
+            },
+            this);
+        dialog.exec();
     });
 
     // SAGC / manual-ladder stage allocation plan.
@@ -2391,6 +2746,7 @@ void RTLSDRGui::setupRegisterPanel()
         if (m_cRfFilt) m_cRfFilt->setEnabled(false);
         if (m_cSwAgc) m_cSwAgc->setEnabled(false);
         if (m_comboSwAgcProfile) m_comboSwAgcProfile->setEnabled(false);
+        if (m_swAgcEditButton) m_swAgcEditButton->setEnabled(false);
         if (m_comboGainDistribution) m_comboGainDistribution->setEnabled(false);
         if (m_rawNotice) m_rawNotice->setVisible(true);
     }
@@ -2889,6 +3245,7 @@ void RTLSDRGui::updateRegisterReadback()
         const QSignalBlocker b(m_comboSwAgcProfile);
         m_comboSwAgcProfile->setCurrentIndex(qBound(0, m_settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
         m_comboSwAgcProfile->setEnabled(m_rawAccess);
+        if (m_swAgcEditButton) m_swAgcEditButton->setEnabled(m_rawAccess);
     }
     if (m_comboGainDistribution) {
         const QSignalBlocker b(m_comboGainDistribution);

@@ -145,6 +145,38 @@ static const SwAgcProfile& swAgcProfileFor(int idx)
     return kSwAgcProfiles[idx];
 }
 
+RtlSdrSwAgcCustomProfile RTLSDRThread::customSwAgcProfile() const
+{
+    RtlSdrSwAgcCustomProfile p;
+    p.mode = m_customSwAgcMode.load();
+    p.rmsTauMs = m_customSwAgcRmsTauMs.load();
+    p.attackTauMs = m_customSwAgcAttackTauMs.load();
+    p.releaseTauMs = m_customSwAgcReleaseTauMs.load();
+    p.deadbandDb = m_customSwAgcDeadbandDb.load();
+    p.maxStepDb = m_customSwAgcMaxStepDb.load();
+    p.clipBackoffDb = m_customSwAgcClipBackoffDb.load();
+    p.clipThresholdPct = m_customSwAgcClipThresholdPct.load();
+    p.peakGuardDb = m_customSwAgcPeakGuardDb.load();
+    p.targetPeakDb = m_customSwAgcTargetPeakDb.load();
+    p.peakDecayPerStepDb = m_customSwAgcPeakDecayPerStepDb.load();
+    p.maxRiseStepDb = m_customSwAgcMaxRiseStepDb.load();
+    p.riseGain = m_customSwAgcRiseGain.load();
+    p.holdoffSteps = m_customSwAgcHoldoffSteps.load();
+    p.clamp();
+    return p;
+}
+
+bool RTLSDRThread::swAgcProfileIsClipGuard(int profileIdx) const
+{
+    if (profileIdx == RTLSDRSettings::SWAGC_PROFILE_ADSB) {
+        return true;
+    }
+    if (profileIdx == RTLSDRSettings::SWAGC_PROFILE_CUSTOM) {
+        return m_customSwAgcMode.load() == RtlSdrSwAgcCustomProfile::MODE_CLIP_GUARD;
+    }
+    return false;
+}
+
 // RTL2832U 32-tap symmetric baseband FIR (16 unique taps, outer to inner) running at 28.8 MHz.
 // Default is librtlsdr's DAB/FM set; Wide flat trades some stopband at 2 MHz for a flatter
 // passband to ~1.05 MHz and deeper rejection beyond 2.2 MHz (sum 2048, ±0.9 dB to 1.05 MHz).
@@ -1453,8 +1485,11 @@ void RTLSDRThread::accumulateLevel(const quint8 *inBuf, qint32 len)
         // so the number of blocks per control step scales with devSampleRate.
         const double blockMs = 8192.0 * 1000.0 / (double) std::max(1000, m_settings.m_devSampleRate);
         const int blocksPerStep = qMax(1, (int) std::lround(20.0 / blockMs));
-        const SwAgcProfile &prof = swAgcProfileFor(m_swAgcProfile.load());
-        const float alpha = qBound(0.001f, 1.0f - (float) std::exp(-(float) blockMs / std::max(1.0f, prof.rmsTauMs)), 1.0f);
+        const int swAgcProfileIdx = m_swAgcProfile.load();
+        const float swAgcRmsTauMs = (swAgcProfileIdx == RTLSDRSettings::SWAGC_PROFILE_CUSTOM)
+                ? m_customSwAgcRmsTauMs.load()
+                : swAgcProfileFor(swAgcProfileIdx).rmsTauMs;
+        const float alpha = qBound(0.001f, 1.0f - (float) std::exp(-(float) blockMs / std::max(1.0f, swAgcRmsTauMs)), 1.0f);
         m_swAgcRmsSmooth = (m_swAgcRmsSmooth < -110.0f)
                 ? rmsDb
                 : m_swAgcRmsSmooth + alpha * (rmsDb - m_swAgcRmsSmooth);
@@ -2345,7 +2380,7 @@ bool RTLSDRThread::swAgcStart()
     // VAGC word. The loop then continues to track/refine from there.
     if (m_swAgcStartGainDb >= 0.0f) {
         const int gainDist = rtlSdrEffectiveGainDist(m_gainDistribution.load(),
-            m_swAgcProfile.load() == RTLSDRSettings::SWAGC_PROFILE_ADSB);
+            swAgcProfileIsClipGuard(m_swAgcProfile.load()));
         const RtlSdrGainStep step = rtlSdrGainStepForDb(
             qBound(0.0f, m_swAgcStartGainDb, kRtlSdrAgcMaxDb), gainDist);
         startLna = step.lna;
@@ -2401,8 +2436,20 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
 {
     const float target = (float) m_swAgcTargetTenths.load() / 10.0f; // adjustable dBFS RMS target
     const int profileIdx = m_swAgcProfile.load();
-    const SwAgcProfile &prof = swAgcProfileFor(profileIdx);
-    const bool adsbClipGuard = (profileIdx == RTLSDRSettings::SWAGC_PROFILE_ADSB);
+    const bool isCustom = (profileIdx == RTLSDRSettings::SWAGC_PROFILE_CUSTOM);
+    const RtlSdrSwAgcCustomProfile custom = isCustom
+            ? customSwAgcProfile() : RtlSdrSwAgcCustomProfile::defaults();
+    SwAgcProfile prof = isCustom
+            ? SwAgcProfile{
+                (float) custom.rmsTauMs,
+                (float) custom.attackTauMs,
+                (float) custom.releaseTauMs,
+                (float) custom.deadbandDb,
+                (float) custom.maxStepDb,
+                (float) custom.clipBackoffDb }
+            : swAgcProfileFor(profileIdx);
+    const bool clipGuardLoop = (profileIdx == RTLSDRSettings::SWAGC_PROFILE_ADSB)
+            || (isCustom && custom.mode == RtlSdrSwAgcCustomProfile::MODE_CLIP_GUARD);
 
     // Stage-ordered SAGC allocation for best noise figure: the same ladder used by the
     // manual Gain slider fills LNA first, then MIX, then VGA. At normal operating gain
@@ -2424,18 +2471,28 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         // clear any latched clip-guard hold. Hardware AGC stages stay under their own control
         // because swAgcApplyStages() below only writes manual stages.
         newGainDb = qBound(0.0f, m_swAgcGainOverrideDb.load(), kRtlSdrAgcMaxDb);
-        if (adsbClipGuard) {
+        if (clipGuardLoop) {
             m_adsbClipGuard.reset();
         }
-    } else if (adsbClipGuard) {
+    } else if (clipGuardLoop) {
+        RtlSdrClipGuardParams guardParams;
+        if (isCustom) {
+            guardParams.holdoffSteps = custom.holdoffSteps;
+            guardParams.peakDecayPerStepDb = (float) custom.peakDecayPerStepDb;
+            guardParams.peakGuardDb = (float) custom.peakGuardDb;
+            guardParams.targetPeakDb = (float) custom.targetPeakDb;
+            guardParams.maxRiseStepDb = (float) custom.maxRiseStepDb;
+            guardParams.riseGain = (float) custom.riseGain;
+        }
         const float newPct = m_adsbClipGuard.apply(pct, slopeDbPerPct, clipPct, peakDb,
                                                    prof.clipBackoffDb,
-                                                   [&](float p) { return totalDbAtPct(p); });
+                                                   [&](float p) { return totalDbAtPct(p); },
+                                                   guardParams);
         newGainDb = qBound(0.0f, newPct * kRtlSdrAgcStepDb, kRtlSdrAgcMaxDb);
     } else {
         // Work directly in dB so the SAGC output is a float and has no integer-percentage
         // quantization or artificial percentage ceiling.
-        const float clipThresholdPct = 0.1f;
+        const float clipThresholdPct = isCustom ? (float) custom.clipThresholdPct : 0.1f;
         float deltaTotalDb = 0.0f;
         if (clipPct > clipThresholdPct) {
             deltaTotalDb = -prof.clipBackoffDb;
@@ -2450,8 +2507,7 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         newGainDb = qBound(0.0f, currentGainDb + deltaTotalDb, kRtlSdrAgcMaxDb);
     }
 
-    const int gainDist = rtlSdrEffectiveGainDist(m_gainDistribution.load(),
-                                                 profileIdx == RTLSDRSettings::SWAGC_PROFILE_ADSB);
+    const int gainDist = rtlSdrEffectiveGainDist(m_gainDistribution.load(), clipGuardLoop);
     const RtlSdrGainStep step = rtlSdrGainStepForDb(newGainDb, gainDist);
     const int lna = step.lna;
     const int mix = step.mix;
@@ -3233,8 +3289,19 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     // the tuned frequency.
     if (settingsKeys.contains("rfBandwidth") || force)
     {
-        if (rtlsdr_set_tuner_bandwidth(m_dev, settings.m_rfBandwidth) != 0) {
-            qCritical("RTLSDRThread::applySettings: could not set RF bandwidth to %u", settings.m_rfBandwidth);
+        int bwRc = rtlsdr_set_tuner_bandwidth(m_dev, settings.m_rfBandwidth);
+        if (bwRc != 0) {
+            // r820t_set_bw() also retunes to the new tuner IF centre. A transient PLL-lock
+            // failure there used to leave the chip on the old filter: retry once before
+            // giving up on the requested bandwidth.
+            qWarning("RTLSDRThread::applySettings: RF bandwidth %u failed (error %d), retrying",
+                    settings.m_rfBandwidth, bwRc);
+            QThread::msleep(10);
+            bwRc = rtlsdr_set_tuner_bandwidth(m_dev, settings.m_rfBandwidth);
+        }
+        if (bwRc != 0) {
+            qCritical("RTLSDRThread::applySettings: could not set RF bandwidth to %u (error %d)",
+                    settings.m_rfBandwidth, bwRc);
             m_ioErrors++;
             rfBandwidthOk = false;
             if (previousSettings.m_rfBandwidth != settings.m_rfBandwidth) {
@@ -3567,7 +3634,24 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     }
 
     m_swAgcTargetTenths.store(qBound(-600, settings.m_swAgcTargetTenths, 0));
-    m_swAgcProfile.store(qBound(0, settings.m_swAgcProfile, kSwAgcProfileCount - 1));
+    m_swAgcProfile.store(qBound(0, settings.m_swAgcProfile, (int) RTLSDRSettings::SWAGC_PROFILE_COUNT - 1));
+    {
+        const RtlSdrSwAgcCustomProfile custom = RtlSdrSwAgcCustomProfile::parse(settings.m_swAgcCustom);
+        m_customSwAgcMode.store(custom.mode);
+        m_customSwAgcRmsTauMs.store((float) custom.rmsTauMs);
+        m_customSwAgcAttackTauMs.store((float) custom.attackTauMs);
+        m_customSwAgcReleaseTauMs.store((float) custom.releaseTauMs);
+        m_customSwAgcDeadbandDb.store((float) custom.deadbandDb);
+        m_customSwAgcMaxStepDb.store((float) custom.maxStepDb);
+        m_customSwAgcClipBackoffDb.store((float) custom.clipBackoffDb);
+        m_customSwAgcClipThresholdPct.store((float) custom.clipThresholdPct);
+        m_customSwAgcPeakGuardDb.store((float) custom.peakGuardDb);
+        m_customSwAgcTargetPeakDb.store((float) custom.targetPeakDb);
+        m_customSwAgcPeakDecayPerStepDb.store((float) custom.peakDecayPerStepDb);
+        m_customSwAgcMaxRiseStepDb.store((float) custom.maxRiseStepDb);
+        m_customSwAgcRiseGain.store((float) custom.riseGain);
+        m_customSwAgcHoldoffSteps.store(custom.holdoffSteps);
+    }
     m_gainDistribution.store(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
                                     settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
 
@@ -3692,10 +3776,11 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     if (!ppmOk) {
         m_settings.m_loPpmCorrection = previousSettings.m_loPpmCorrection;
     }
-    if (swAgcOn && settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
-            && (settingsKeys.contains("swAgcProfile") || settingsKeys.contains("swAgc") || force)) {
-        // ADS-B clip guard starts from the current gain (no jump); reset its peak tracker on
-        // (re)selection so it re-tracks headroom from the new gain.
+    if (swAgcOn && swAgcProfileIsClipGuard(settings.m_swAgcProfile)
+            && (settingsKeys.contains("swAgcProfile") || settingsKeys.contains("swAgcCustom")
+                || settingsKeys.contains("swAgc") || force)) {
+        // Peak/clip guard starts from the current gain (no jump); reset its peak tracker on
+        // (re)selection or when the custom parameters change so it re-tracks headroom.
         m_adsbClipGuard.reset();
     }
 

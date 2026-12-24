@@ -31,16 +31,20 @@
 // backed-off headroom is remembered through short quiet gaps and the gain does not climb
 // straight back into clipping/noise bursts (which caused the backoff/climb sawtooth).
 // Selecting/restarting the profile starts from the current gain with no jump.
-struct RtlSdrAdsbClipGuard
+struct RtlSdrClipGuardParams
 {
-    int holdSteps = 0;                      // post-backoff holdoff before resuming upward crawl
     int holdoffSteps = 8;                   // ~0.16 s at the 20 ms control period
-    float peakSlowDb = -120.0f;             // worst recent step peak with slow release
     float peakDecayPerStepDb = 0.004f;      // ~0.2 dB/s at 20 ms control steps
     float peakGuardDb = -1.0f;              // near-full-scale peak limit (triggers backoff)
     float targetPeakDb = -6.5f;             // headroom target for upward gain adjustment
     float maxRiseStepDb = 20.0f / 750.0f;   // 20 dB over 15 s at 20 ms steps (~1.33 dB/s)
     float riseGain = 0.2f;                  // fraction of remaining headroom per step near target
+};
+
+struct RtlSdrAdsbClipGuard
+{
+    int holdSteps = 0;                      // post-backoff holdoff before resuming upward crawl
+    float peakSlowDb = -120.0f;             // worst recent step peak with slow release
 
     void reset()
     {
@@ -50,21 +54,22 @@ struct RtlSdrAdsbClipGuard
 
     template <typename TotalDbAtPct>
     float apply(float pct, float slopeDbPerPct, float clipPct, float peakDb,
-                float dropDb, TotalDbAtPct totalDbAtPct)
+                float dropDb, TotalDbAtPct totalDbAtPct,
+                const RtlSdrClipGuardParams &params = RtlSdrClipGuardParams())
     {
         (void) totalDbAtPct;
         const float slope = std::max(slopeDbPerPct, 1.0e-4f);
         if (peakDb > peakSlowDb) {
             peakSlowDb = peakDb;
         } else {
-            peakSlowDb = std::max(-120.0f, peakSlowDb - peakDecayPerStepDb);
+            peakSlowDb = std::max(-120.0f, peakSlowDb - params.peakDecayPerStepDb);
         }
         const bool inHold = holdSteps > 0;
         if (inHold) {
             --holdSteps;
         }
-        if (clipPct > 0.0f || (!inHold && peakDb >= peakGuardDb)) {
-            holdSteps = holdoffSteps;
+        if (clipPct > 0.0f || (!inHold && peakDb >= params.peakGuardDb)) {
+            holdSteps = params.holdoffSteps;
             // Estimate the peak after the backoff; the next step measures it for real.
             peakSlowDb = std::max(-120.0f, peakDb - dropDb);
             return std::max(0.0f, pct - dropDb / slope);
@@ -72,11 +77,11 @@ struct RtlSdrAdsbClipGuard
         if (holdSteps > 0) {
             return pct;
         }
-        const float headroomDb = targetPeakDb - peakSlowDb;
+        const float headroomDb = params.targetPeakDb - peakSlowDb;
         if (headroomDb <= 0.0f) {
             return pct;
         }
-        const float riseDb = std::min(maxRiseStepDb, headroomDb * riseGain);
+        const float riseDb = std::min(params.maxRiseStepDb, headroomDb * params.riseGain);
         return std::min(100.0f, pct + riseDb / slope);
     }
 };

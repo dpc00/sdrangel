@@ -171,6 +171,13 @@ QList<QString> RTLSDRSettings::normalise()
 		m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
 		changed.append("gainDistribution");
 	}
+	{
+		const QString canonical = RtlSdrSwAgcCustomProfile::parse(m_swAgcCustom).toString();
+		if (canonical != m_swAgcCustom) {
+			m_swAgcCustom = canonical;
+			changed.append("swAgcCustom");
+		}
+	}
 	if (m_firProfile < 0 || m_firProfile > 2)
 	{
 		m_firProfile = qBound(0, m_firProfile, 2);
@@ -243,6 +250,7 @@ void RTLSDRSettings::resetToDefaults()
 	m_swAgcTargetDb = -10;
 	m_swAgcTargetTenths = -100;
 	m_swAgcProfile = SWAGC_PROFILE_FM_BROADCAST;
+	m_swAgcCustom = RtlSdrSwAgcCustomProfile::defaults().toString();
 	m_swAgcGainDb = -1.0f;
 	m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
 	m_agcMode = AGC_MODE_OFF;
@@ -305,6 +313,7 @@ QByteArray RTLSDRSettings::serialize() const
     s.writeS32(55, m_agcClock);
     s.writeS32(56, m_gainDistribution);
     s.writeFloat(57, m_swAgcGainDb);
+    s.writeString(58, m_swAgcCustom);
     s.writeBool(11, m_noModMode);
     s.writeBool(12, m_transverterMode);
     s.writeS64(13, m_transverterDeltaFrequency);
@@ -400,6 +409,8 @@ bool RTLSDRSettings::deserialize(const QByteArray& data)
             m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
         }
         d.readFloat(57, &m_swAgcGainDb, -1.0f);
+        d.readString(58, &m_swAgcCustom, RtlSdrSwAgcCustomProfile::defaults().toString());
+        m_swAgcCustom = RtlSdrSwAgcCustomProfile::parse(m_swAgcCustom).toString();
         d.readBool(11, &m_noModMode, false);
         d.readBool(12, &m_transverterMode, false);
         d.readS64(13, &m_transverterDeltaFrequency, 0);
@@ -519,6 +530,9 @@ void RTLSDRSettings::applySettings(const QStringList& settingsKeys, const RTLSDR
         if (m_swAgcProfile < 0 || m_swAgcProfile >= SWAGC_PROFILE_COUNT) {
             m_swAgcProfile = SWAGC_PROFILE_FM_BROADCAST;
         }
+    }
+    if (settingsKeys.contains("swAgcCustom")) {
+        m_swAgcCustom = RtlSdrSwAgcCustomProfile::parse(settings.m_swAgcCustom).toString();
     }
     if (settingsKeys.contains("gainDistribution")) {
         m_gainDistribution = settings.m_gainDistribution;
@@ -692,6 +706,9 @@ QString RTLSDRSettings::getDebugString(const QStringList& settingsKeys, bool for
     }
     if (settingsKeys.contains("swAgcProfile") || force) {
         ostr << " m_swAgcProfile: " << m_swAgcProfile;
+    }
+    if (settingsKeys.contains("swAgcCustom") || force) {
+        ostr << " m_swAgcCustom: " << m_swAgcCustom.toStdString();
     }
     if (settingsKeys.contains("gainDistribution") || force) {
         ostr << " m_gainDistribution: " << m_gainDistribution;

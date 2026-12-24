@@ -98,6 +98,8 @@ SWGRtlSdrSettings::SWGRtlSdrSettings() {
     m_swAgcTarget_isSet = false;
     swAgcProfile = 0;
     m_swAgcProfile_isSet = false;
+    sw_agc_custom = nullptr;
+    m_swAgcCustom_isSet = false;
     gainDistribution = 0;
     m_gainDistribution_isSet = false;
     showControls = 1;
@@ -198,6 +200,8 @@ SWGRtlSdrSettings::init() {
     m_swAgcTarget_isSet = false;
     swAgcProfile = 0;
     m_swAgcProfile_isSet = false;
+    sw_agc_custom = new QString("");
+    m_swAgcCustom_isSet = false;
     gainDistribution = 0;
     m_gainDistribution_isSet = false;
     showControls = 1;
@@ -232,6 +236,9 @@ SWGRtlSdrSettings::cleanup() {
     }
     if(fir_taps != nullptr) {
         delete fir_taps;
+    }
+    if(sw_agc_custom != nullptr) {
+        delete sw_agc_custom;
     }
 
 
@@ -321,6 +328,7 @@ SWGRtlSdrSettings::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&swAgc, pJson["swAgc"], "qint32", "");
     ::SWGSDRangel::setValue(&swAgcTarget, pJson["swAgcTarget"], "qint32", "");
     ::SWGSDRangel::setValue(&swAgcProfile, pJson["swAgcProfile"], "qint32", "");
+    ::SWGSDRangel::setValue(&sw_agc_custom, pJson["swAgcCustom"], "QString", "QString");
     ::SWGSDRangel::setValue(&gainDistribution, pJson["gainDistribution"], "qint32", "");
     ::SWGSDRangel::setValue(&showControls, pJson["showControls"], "qint32", "");
     ::SWGSDRangel::setValue(&firProfile, pJson["firProfile"], "qint32", "");
@@ -457,6 +465,9 @@ SWGRtlSdrSettings::asJsonObject() {
     }
     if(m_swAgcProfile_isSet){
         obj->insert("swAgcProfile", QJsonValue(swAgcProfile));
+    }
+    if(sw_agc_custom != nullptr && *sw_agc_custom != QString("")){
+        toJsonValue(QString("swAgcCustom"), sw_agc_custom, obj, QString("QString"));
     }
     if(m_gainDistribution_isSet){
         obj->insert("gainDistribution", QJsonValue(gainDistribution));
@@ -876,6 +887,16 @@ SWGRtlSdrSettings::setFirProfile(qint32 firProfile) {
 }
 
 QString*
+SWGRtlSdrSettings::getSwAgcCustom() {
+    return sw_agc_custom;
+}
+void
+SWGRtlSdrSettings::setSwAgcCustom(QString* sw_agc_custom) {
+    this->sw_agc_custom = sw_agc_custom;
+    this->m_swAgcCustom_isSet = true;
+}
+
+QString*
 SWGRtlSdrSettings::getFirTaps() {
     return fir_taps;
 }
@@ -1063,6 +1084,9 @@ SWGRtlSdrSettings::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_swAgcProfile_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(sw_agc_custom && *sw_agc_custom != QString("")){
             isObjectUpdated = true; break;
         }
         if(m_gainDistribution_isSet){

@@ -206,7 +206,14 @@ settled by an AGC as well as manual values `[code]`.
   clipping always acts even in the holdoff. Otherwise the gain crawls upward at 20 dB per
   15 s (~1.33 dB/s) while the slowly-decaying recent peak is below -6.5 dBFS (slow ~0.2 dB/s
   peak release so the backed-off headroom is remembered), settling near the target instead
-  of requiring manual gain pushes.
+  of requiring manual gain pushes. **Custom...** (index 6) uses the editable parameter string
+  `swAgcCustom` and selects either the RMS target loop (`mode=0`) or the peak/clip guard loop
+  (`mode=1`) with all of the constants above exposed in the Custom SAGC profile editor
+  (`rmsTau`, `attack`, `release`, `deadband`, `maxStep`, `clipBackoff`, `clipThreshold`,
+  `peakGuard`, `targetPeak`, `peakDecay`, `maxRise`, `riseGain`, `holdoff`). The editor has
+  Defaults, Copy FM / Copy ADS-B guard presets, Load/Save to a text file, and Apply selects
+  Custom in the profile list. Missing or malformed values fall back to defaults and every value
+  is clamped to a safe range.
   Loop steps work directly on the floating-point dB
   gain through the linear-dB ladder (constant dB-per-percent slope), with no 14-bit or integer
   percentage state. The older 45/80 ms and 3.5 dB/step constants limit-cycled by about 15 dB
@@ -1469,3 +1476,25 @@ add a single whole-chain constant if absolute dBm rather than relative input-ref
 levels are wanted. Limits: calibration applies only to the spectrum display, and
 SDRangel applies one shift selected from the displayed centre frequency across the
 whole span, not a bin-by-bin curve.
+
+## 23. Custom SAGC profile and IF filter bandwidth verification (2026-12-23)
+
+- **Custom profile (index 6, `swAgcCustom`)**: live-tested on the R820T at 1090 MHz, 2.4 MS/s.
+  - RMS target loop (`mode=0`, rmsTau 250 ms, attack 700 ms, release 900 ms, deadband 0.2 dB,
+    max step 1.5 dB, clip backoff 1.2 dB, clip threshold 0.2%): the loop moved the VGA pin
+    word (agcIfVal 4891 -> 3908 -> 2284 across the test) and the measured RMS followed the
+    -12 dBFS target.
+  - Peak/clip guard loop (`mode=1`, guard -2 dBFS, target -8 dBFS, backoff 1.5 dB, peak
+    release 0.01 dB/step, max rise 0.5 dB/step, rise gain 0.3, holdoff 5 steps): the loop
+    held the clipped response and slowly climbed toward -8 dBFS with no clip events.
+  - The GUI profile list shows **Custom...** and the **Editor...** dialog displays every RMS
+    and peak/clip-guard field, its tooltip, live summary, presets and Load/Save; Apply sends
+    both `swAgcProfile=6` and `swAgcCustom` and shows its status message. The WebAPI settings
+    response round-trips `swAgcCustom` in canonical key=value order.
+- **IF filter bandwidth**: the GUI readback is the R820T's quantised filter from R0A/R0B,
+  not the requested RF-bandwidth dial value. On this device an RF-bandwidth request of
+  2.3 MHz programs R0B=0x8e and decodes to **2.33 MHz** (1.6 MHz low-pass + both high-pass
+  corners); 2.5 MHz requests the wide 6 MHz path, and 2.0 MHz decodes to 2.05 MHz. A failed
+  `rtlsdr_set_tuner_bandwidth()` call (the driver also retunes internally to the new IF
+  centre) is now retried once before reverting, so a transient PLL-lock failure cannot leave
+  the chip on the old 6 MHz filter while the GUI still shows the requested value.

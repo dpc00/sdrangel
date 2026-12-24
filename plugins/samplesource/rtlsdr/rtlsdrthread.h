@@ -341,6 +341,22 @@ private:
     std::atomic<int> m_swAgcMixApplied{-1};
     std::atomic<int> m_swAgcTargetTenths{-100}; // target in tenths of dBFS (-600..0)
     std::atomic<int> m_swAgcProfile{0};
+    // Custom SAGC profile parameters (m_swAgcProfile == SWAGC_PROFILE_CUSTOM), parsed on the
+    // control thread and read from the callback thread.
+    std::atomic<int> m_customSwAgcMode{0};
+    std::atomic<float> m_customSwAgcRmsTauMs{100.0f};
+    std::atomic<float> m_customSwAgcAttackTauMs{400.0f};
+    std::atomic<float> m_customSwAgcReleaseTauMs{600.0f};
+    std::atomic<float> m_customSwAgcDeadbandDb{0.05f};
+    std::atomic<float> m_customSwAgcMaxStepDb{0.8f};
+    std::atomic<float> m_customSwAgcClipBackoffDb{0.7f};
+    std::atomic<float> m_customSwAgcClipThresholdPct{0.1f};
+    std::atomic<float> m_customSwAgcPeakGuardDb{-1.0f};
+    std::atomic<float> m_customSwAgcTargetPeakDb{-6.5f};
+    std::atomic<float> m_customSwAgcPeakDecayPerStepDb{0.004f};
+    std::atomic<float> m_customSwAgcMaxRiseStepDb{20.0f / 750.0f};
+    std::atomic<float> m_customSwAgcRiseGain{0.2f};
+    std::atomic<int> m_customSwAgcHoldoffSteps{8};
     std::atomic<int> m_gainDistribution{0};
     std::atomic<bool> m_swAgcGainOverridePending{false};
     std::atomic<float> m_swAgcGainOverrideDb{0.0f};
@@ -351,6 +367,8 @@ private:
     float m_swAgcStepPeakDb{-120.0f};
     qint64 m_swAgcStepClipped{0};
     qint64 m_swAgcStepSamples{0};
+    RtlSdrSwAgcCustomProfile customSwAgcProfile() const;
+    bool swAgcProfileIsClipGuard(int profileIdx) const;
     void readChipRegisters();
     void readRtl2832AgcRegisters();
     bool writeFirTaps(const int *taps);
