@@ -659,6 +659,10 @@ QVariant ADSBAircraftTableModel::headerData(int section, Qt::Orientation orienta
         return QVariant();
     }
 
+    if ((role == Qt::TextAlignmentRole) && (orientation == Qt::Horizontal)) {
+        return int(Qt::AlignCenter);
+    }
+
     if (role == Qt::DisplayRole)
     {
         // These headings carry the units, which the user can switch
