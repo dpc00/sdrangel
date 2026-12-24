@@ -35,9 +35,11 @@ class QDial;
 class QDoubleSpinBox;
 class QPushButton;
 class QTableWidget;
-class QScrollArea;
+class QDialog;
+class QTabWidget;
 class QToolButton;
 class QContextMenuEvent;
+class ButtonSwitch;
 
 #include "util/messagequeue.h"
 
@@ -66,6 +68,8 @@ public:
 
 private:
     void setupRegisterPanel();
+    void setupAdvancedDialog();
+    void setSwAgcProfileIndex(int idx);
     void applyShowControls();  // Normal (stock) / Wide visibility of the added controls
     void fitWindowHeight();
     void autoGainStart();      // starts the one-shot gain sweep
@@ -79,9 +83,9 @@ private:
     QSlider *m_sLnaVthLow = nullptr;
     QSlider *m_sMixVthHigh = nullptr;
     QSlider *m_sMixVthLow = nullptr;
-    QCheckBox *m_cLnaMode = nullptr;
-    QCheckBox *m_cMixMode = nullptr;
-    QCheckBox *m_cRfFilt = nullptr;
+    ButtonSwitch *m_cLnaMode = nullptr;
+    ButtonSwitch *m_cMixMode = nullptr;
+    ButtonSwitch *m_cRfFilt = nullptr;
     QLabel *m_rbLnaGain = nullptr;
     QLabel *m_rbMixGain = nullptr;
     QLabel *m_rbVgaCode = nullptr;
@@ -97,24 +101,28 @@ private:
     QLabel *m_rbFir = nullptr;
     QLabel *m_rbTotal = nullptr;
     QPushButton *m_agcTestButton = nullptr;
-    QCheckBox *m_cSwAgc = nullptr;
+    ButtonSwitch *m_cSwAgc = nullptr;
     QLabel *m_rbSwAgc = nullptr;
     QSlider *m_sSwAgcTarget = nullptr;
     QDoubleSpinBox *m_sSwAgcTargetBox = nullptr;
     QComboBox *m_comboSwAgcProfile = nullptr;
     QPushButton *m_swAgcEditButton = nullptr;
+    QToolButton *m_swAgcProfileButton = nullptr;
     QComboBox *m_comboGainDistribution = nullptr;
     QPushButton *m_autoButton = nullptr;
+    QToolButton *m_advancedButton = nullptr;
     // Controls added to the stock UI: hidden in Normal, shown in Wide (see applyShowControls)
     QTableWidget *m_levelTable = nullptr;
+    QLabel *m_levelReadout = nullptr;
     QLabel *m_rawNotice = nullptr;
+    QDialog *m_advancedDialog = nullptr;
+    QWidget *m_compactPanel = nullptr;
+    QTabWidget *m_advancedTabs = nullptr;
     bool m_rawAccess = true;
     bool m_agcGainLadder = false;   // R820T/R828D: stage-ordered AGC-like gain ladder
-    QCheckBox *m_cAgcExt = nullptr;
+    ButtonSwitch *m_cAgcExt = nullptr;
     QVector<QWidget*> m_wideWidgets;
-    QScrollArea *m_regScroll = nullptr;
-    QWidget *m_regPanel = nullptr;
-    QToolButton *m_wideToggle = nullptr;
+    ButtonSwitch *m_wideToggle = nullptr;
     int m_appliedShowLevel = -1;
     // set when the user moves a register control; the chip readback stops adopting chip values
     // into the controls for a short time so a lagging or intermediate chip value cannot drag a
