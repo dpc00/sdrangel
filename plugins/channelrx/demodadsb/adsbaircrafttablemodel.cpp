@@ -567,51 +567,6 @@ QVariant ADSBAircraftTableModel::data(const QModelIndex& index, int role) const
         }
     }
 
-    case Qt::TextAlignmentRole:
-        switch (col)
-        {
-        case ADSB_COL_GROUND_SPEED:
-        case ADSB_COL_TRUE_AIRSPEED:
-        case ADSB_COL_INDICATED_AIRSPEED:
-        case ADSB_COL_MACH:
-        case ADSB_COL_SEL_ALTITUDE:
-        case ADSB_COL_ALTITUDE:
-        case ADSB_COL_VERTICALRATE:
-        case ADSB_COL_SEL_HEADING:
-        case ADSB_COL_HEADING:
-        case ADSB_COL_TRACK:
-        case ADSB_COL_TURNRATE:
-        case ADSB_COL_ROLL:
-        case ADSB_COL_RANGE:
-        case ADSB_COL_AZEL:
-        case ADSB_COL_VERSION:
-        case ADSB_COL_LENGTH:
-        case ADSB_COL_WIDTH:
-        case ADSB_COL_BARO:
-        case ADSB_COL_HEADWIND:
-        case ADSB_COL_EST_AIR_TEMP:
-        case ADSB_COL_WIND_SPEED:
-        case ADSB_COL_WIND_DIR:
-        case ADSB_COL_STATIC_PRESSURE:
-        case ADSB_COL_STATIC_AIR_TEMP:
-        case ADSB_COL_HUMIDITY:
-        case ADSB_COL_LATITUDE:
-        case ADSB_COL_LONGITUDE:
-        case ADSB_COL_IC:
-        case ADSB_COL_FRAMECOUNT:
-        case ADSB_COL_ADSB_FRAMECOUNT:
-        case ADSB_COL_MODES_FRAMECOUNT:
-        case ADSB_COL_NON_TRANSPONDER:
-        case ADSB_COL_TIS_B_FRAMECOUNT:
-        case ADSB_COL_ADSR_FRAMECOUNT:
-        case ADSB_COL_NIC:
-        case ADSB_COL_CORRELATION:
-        case ADSB_COL_RSSI:
-            return int(Qt::AlignRight | Qt::AlignVCenter);
-        default:
-            return QVariant();
-        }
-
     case Qt::DecorationRole:
         switch (col)
         {
