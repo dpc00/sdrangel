@@ -252,14 +252,13 @@ public:
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        const QVariant alignment = index.data(Qt::TextAlignmentRole);
-        if (!alignment.isValid() || ((alignment.toInt() & Qt::AlignHorizontal_Mask) != Qt::AlignRight)) {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+
+        if (!opt.icon.isNull()) {
             FastItemDelegate::paint(painter, option, index);
             return;
         }
-
-        QStyleOptionViewItem opt = option;
-        initStyleOption(&opt, index);
 
         const bool selected = opt.state.testFlag(QStyle::State_Selected);
         const QPalette::ColorGroup group = opt.state.testFlag(QStyle::State_Enabled)
@@ -313,9 +312,16 @@ public:
         const int blockLeft = content.left() + (content.width() - blockWidth) / 2;
         const QRect block(blockLeft, content.top(), blockWidth, content.height());
         const QString text = opt.fontMetrics.elidedText(opt.text, opt.textElideMode, block.width());
+        int alignment = opt.displayAlignment;
+        if ((alignment & Qt::AlignHorizontal_Mask) == 0) {
+            alignment |= Qt::AlignLeft;
+        }
+        if ((alignment & Qt::AlignVertical_Mask) == 0) {
+            alignment |= Qt::AlignVCenter;
+        }
         painter->setPen(opt.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text));
         painter->setFont(opt.font);
-        painter->drawText(block, Qt::AlignRight | Qt::AlignVCenter, text);
+        painter->drawText(block, alignment, text);
     }
 
 private:
