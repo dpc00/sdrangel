@@ -636,6 +636,7 @@ bool RTLSDRThread::handleMessage(const Message& cmd)
  */
 typedef int (*R82xxReadBlockFn)(rtlsdr_dev_t *, uint8_t, uint8_t *, int);
 typedef int (*R82xxWriteRegForcedFn)(rtlsdr_dev_t *, uint8_t, uint8_t);
+typedef int (*R82xxWriteRegMaskedFn)(rtlsdr_dev_t *, uint8_t, uint8_t, uint8_t);
 typedef int (*Rtl2832ReadRegFn)(rtlsdr_dev_t *, uint8_t, uint16_t, uint8_t *);
 typedef int (*Rtl2832WriteRegFn)(rtlsdr_dev_t *, uint8_t, uint16_t, uint8_t);
 
@@ -643,24 +644,27 @@ struct R82xxRawApi
 {
     R82xxReadBlockFn    readBlock;
     R82xxWriteRegForcedFn writeRegForced;
+    R82xxWriteRegMaskedFn writeRegMasked;
     Rtl2832ReadRegFn    rtl2832Read;
     Rtl2832WriteRegFn   rtl2832Write;
 
     R82xxRawApi()
         : readBlock(nullptr),
           writeRegForced(nullptr),
+          writeRegMasked(nullptr),
           rtl2832Read(nullptr),
           rtl2832Write(nullptr)
     {
         readBlock      = (R82xxReadBlockFn) resolve("rtlsdr_r82xx_read_block");
         writeRegForced = (R82xxWriteRegForcedFn) resolve("rtlsdr_r82xx_write_reg_forced");
+        writeRegMasked = (R82xxWriteRegMaskedFn) resolve("rtlsdr_r82xx_write_reg");
         rtl2832Read    = (Rtl2832ReadRegFn) resolve("rtlsdr_rtl2832_read_reg");
         rtl2832Write   = (Rtl2832WriteRegFn) resolve("rtlsdr_rtl2832_write_reg");
     }
 
     bool available() const
     {
-        return readBlock && writeRegForced && rtl2832Read && rtl2832Write;
+        return readBlock && writeRegForced && writeRegMasked && rtl2832Read && rtl2832Write;
     }
 
     static void *resolve(const char *name)
@@ -751,6 +755,44 @@ static bool r82xxWriteForced(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val)
     }
     noteControlResult(false);
     return false;
+}
+
+/*
+ * Masked write through librtlsdr's shadow-bound path. Unlike the forced whole-byte write,
+ * this preserves the other fields of write-only registers (R16, R25, R26) exactly as the
+ * driver last programmed them, and keeps the driver's shadow cache in step.
+ */
+static bool r82xxWriteMasked(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t mask)
+{
+    R82xxRawApi &api = r82xxRawApi();
+    if (!api.writeRegMasked || controlFaulted()) {
+        return false;
+    }
+    if (api.writeRegMasked(dev, reg, val, mask) == 0) {
+        noteControlResult(true);
+        return true;
+    }
+    QThread::msleep(2);
+    if (!controlFaulted() && api.writeRegMasked(dev, reg, val, mask) == 0) {
+        noteControlResult(true);
+        return true;
+    }
+    noteControlResult(false);
+    return false;
+}
+
+static bool r82xxDeviceSupported(rtlsdr_dev_t *dev)
+{
+    if (!dev) {
+        return false;
+    }
+    const int tunerType = rtlsdr_get_tuner_type(dev);
+    return (tunerType == RTLSDR_TUNER_R820T) || (tunerType == RTLSDR_TUNER_R828D);
+}
+
+static bool rawRegisterAccessForDevice(rtlsdr_dev_t *dev)
+{
+    return r82xxRawApi().available() && r82xxDeviceSupported(dev);
 }
 
 // Demodulator register access goes over the same USB bridge. One bounded retry per logical
@@ -1640,7 +1682,7 @@ void RTLSDRThread::requestDeStop()
 
 void RTLSDRThread::deStart()
 {
-    if (m_deRunning.load() || !r82xxRawApi().available()) {
+    if (m_deRunning.load() || !rawRegisterAccessForDevice(m_dev)) {
         return;
     }
 
@@ -1924,9 +1966,10 @@ void RTLSDRThread::readChipRegisters()
     m_reg0d.store(block[0x0d]);
     m_reg0e.store(block[0x0e]);
 
-    // R1A holds RF mux/bypass bits 7:6, AGC clock bits 5:4 and PLL autotune bits 3:0, but
-    // R820T read mode always streams from register 0, so it is above the addressable block
-    // and is write-only here.
+    // R26 (0x1A) holds RF mux/bypass bits 7:6, AGC clock bits 5:4, PLL autotune bits 3:2 and
+    // RFFILT band bits 1:0, but R820T read mode always streams from register 0 and the
+    // RTL2832 bridge limits that block to 16 bytes (R0..R0F), so R16/R25/R26 are write-only
+    // here.
 
     // Decode the actual R820T IF filter bandwidth from page 0 registers 0x0A and 0x0B,
     // exactly as r82xx_set_bandwidth() programs them. The RF bandwidth control is only the
@@ -2270,7 +2313,7 @@ void RTLSDRThread::requestSwAgcGainOverride(float gainDb)
 
 bool RTLSDRThread::swAgcStart()
 {
-    if (!r82xxRawApi().available() || controlFaulted() || m_stopping.load()) {
+    if (!rawRegisterAccessForDevice(m_dev) || controlFaulted() || m_stopping.load()) {
         return false;
     }
     if (m_swAgcActive.load()) {
@@ -2470,7 +2513,7 @@ void RTLSDRThread::requestAgcGainProbe()
         if (m_agcProbeState.load() == 1) {
             return;
         }
-        if (m_deRunning.load() || !r82xxRawApi().available()) {
+        if (m_deRunning.load() || !rawRegisterAccessForDevice(m_dev)) {
             m_agcProbeState.store(3);
             return;
         }
@@ -3021,11 +3064,23 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         }
     }
 
-    const bool rawOk = r82xxRawApi().available();
+    const bool rawOk = rawRegisterAccessForDevice(m_dev);
+    const int directModeBefore = m_dev ? rtlsdr_get_direct_sampling(m_dev) : 0;
+    // Leaving direct sampling re-runs r82xx_init() inside librtlsdr: either an explicit
+    // noModMode off, or retuning to a normal frequency while the driver's auto direct
+    // sampling is active (R820T below 24 MHz). Its fallback tuner init resets R05/R07/R0C.
+    const bool leavingDirectSampling = !settings.m_noModMode && (directModeBefore != 0)
+            && (settingsKeys.contains("noModMode")
+                || settingsKeys.contains("centerFrequency") || force);
+    const bool tunerReinitialized = rawOk
+            && ( (settingsKeys.contains("noModMode") && !settings.m_noModMode)
+                 || leavingDirectSampling );
 
     // Stock librtlsdr has no raw register access exports. Keep the standard tuning controls
     // and the stock composite gain / tuner AGC working through the ordinary library API; the
-    // added raw-register controls are disabled in the GUI with a notice.
+    // added raw-register controls are disabled in the GUI with a notice. The raw exports
+    // only cover R820T/R828D tuners, so other tuner types stay on the stock API even when
+    // the loaded librtlsdr exports them.
     if (!rawOk)
     {
         const bool modeChanged = settingsKeys.contains("lnaGainMode")
@@ -3057,8 +3112,11 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         }
     }
 
+    bool ppmOk = true;
+    bool ppmRetuned = false;
     if ((settingsKeys.contains("loPpmCorrection") && (settings.m_loPpmCorrection != m_settings.m_loPpmCorrection)) || force)
     {
+        const int previousPpm = m_settings.m_loPpmCorrection;
         int rc = rtlsdr_set_freq_correction(m_dev, settings.m_loPpmCorrection);
 
         // -2 means the correction already had this value. Startup applies the
@@ -3066,8 +3124,24 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         // a failure on a device that is working perfectly.
         if ((rc < 0) && (rc != -2)) {
             qCritical("RTLSDRThread::applySettings: could not set LO ppm correction: %d (error %d)", settings.m_loPpmCorrection, rc);
+            ppmOk = false;
+            // Restore the old correction and recover the old tune: a failed retune clears
+            // the driver's stored frequency and leaves the tuner where it was.
+            rtlsdr_set_freq_correction(m_dev, previousPpm);
+            if (previousDeviceCenterFrequency > 0) {
+                if (rtlsdr_set_center_freq(m_dev, previousDeviceCenterFrequency) == 0) {
+                    ppmRetuned = true; // the recovery retune reset the analog stage registers
+                } else {
+                    qWarning("RTLSDRThread::applySettings: failed to restore previous centre frequency %lld after ppm failure", previousDeviceCenterFrequency);
+                }
+            }
         } else {
             qDebug("RTLSDRThread::applySettings: LO ppm correction set to: %d", settings.m_loPpmCorrection);
+            // librtlsdr retunes internally when a correction changes and a frequency is
+            // already stored; that retune resets R0C/R05/R07 via r82xx_set_freq().
+            if ((rc != -2) && (previousDeviceCenterFrequency > 0)) {
+                ppmRetuned = true;
+            }
         }
     }
 
@@ -3103,30 +3177,35 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
             settings.m_devSampleRate,
             DeviceSampleSource::FrequencyShiftScheme::FSHIFT_STD,
             settings.m_transverterMode);
-    bool retuned = false;
+    bool retuned = ppmRetuned;
 
     if (applyCenterFrequency || force)
     {
-        if (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) != 0) {
+        bool tunedOk = (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) == 0);
+        if (!tunedOk) {
             qWarning("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld) failed", deviceCenterFrequency);
-            // Retry after PLL has settled
+            // Retry after PLL has settled; leaving direct sampling may need the driver's
+            // fallback tuner init from the first attempt before the PLL can lock.
             QThread::msleep(5);
-            if (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) != 0) {
+            tunedOk = (rtlsdr_set_center_freq(m_dev, deviceCenterFrequency) == 0);
+            if (!tunedOk) {
                 qWarning("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld) failed after retry", deviceCenterFrequency);
                 m_ioErrors++;
                 centerFrequencyOk = false;
                 if (previousDeviceCenterFrequency > 0) {
                     if (rtlsdr_set_center_freq(m_dev, previousDeviceCenterFrequency) == 0) {
                         qWarning("RTLSDRThread::applySettings: restored previous centre frequency %lld", previousDeviceCenterFrequency);
+                        retuned = true; // the restore retune reset the analog stage registers
                     } else {
                         qWarning("RTLSDRThread::applySettings: failed to restore previous centre frequency %lld", previousDeviceCenterFrequency);
                     }
                 }
             }
-        } else {
-            qDebug("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld)", deviceCenterFrequency);
         }
-        retuned = centerFrequencyOk;
+        if (tunedOk) {
+            qDebug("RTLSDRThread::applySettings: rtlsdr_set_center_freq(%lld)", deviceCenterFrequency);
+            retuned = true;
+        }
     }
 
     if ((settingsKeys.contains("noModMode") && (settings.m_noModMode != m_settings.m_noModMode)) || force)
@@ -3182,6 +3261,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                     if (previousDeviceCenterFrequency > 0) {
                         if (rtlsdr_set_center_freq(m_dev, previousDeviceCenterFrequency) == 0) {
                             qWarning("RTLSDRThread::applySettings: restored previous centre frequency %lld", previousDeviceCenterFrequency);
+                            retuned = true; // the restore retune reset the analog stage registers
                         } else {
                             qWarning("RTLSDRThread::applySettings: failed to restore previous centre frequency %lld", previousDeviceCenterFrequency);
                         }
@@ -3189,7 +3269,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                 }
             }
         }
-        retuned = rfBandwidthOk && centerFrequencyOk;
+        retuned = retuned || (rfBandwidthOk && centerFrequencyOk);
     }
 
     // Offset tuning exists on some tuners only (E4000, FC0012/13, FC2580). The
@@ -3246,19 +3326,20 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         adsbAgcStop();
         swAgcStop(false);
     }
-    const bool setLna = settingsKeys.contains("lnaGain") || force || swAgcStopping;
-    const bool setLnaMode = settingsKeys.contains("lnaGainMode") || force || swAgcStopping;
-    const bool setMix = settingsKeys.contains("mixGain") || force || swAgcStopping;
-    const bool setMixMode = settingsKeys.contains("mixGainMode") || force || swAgcStopping;
+    const bool setLna = settingsKeys.contains("lnaGain") || force || swAgcStopping || tunerReinitialized;
+    const bool setLnaMode = settingsKeys.contains("lnaGainMode") || force || swAgcStopping || tunerReinitialized;
+    const bool setMix = settingsKeys.contains("mixGain") || force || swAgcStopping || tunerReinitialized;
+    const bool setMixMode = settingsKeys.contains("mixGainMode") || force || swAgcStopping || tunerReinitialized;
     // r82xx_set_freq() calls r82xx_set_vga_gain(), which overwrites R0C (VGA code and pin bit)
-    // with the driver's fixed code 8 on every tune. Restore the user's VGA fields after any
-    // retune so changing frequency or bandwidth does not silently reset this stage.
-    const bool setVga = settingsKeys.contains("vgaCode") || force || retuned || swAgcStopping;
-    const bool setVgaMode = settingsKeys.contains("vgaMode") || force || retuned || swAgcStopping;
-    const bool setLth = settingsKeys.contains("lnaVthHigh") || force;
-    const bool setLtl = settingsKeys.contains("lnaVthLow") || force;
-    const bool setMth = settingsKeys.contains("mixVthHigh") || force;
-    const bool setMtl = settingsKeys.contains("mixVthLow") || force;
+    // with the driver's fixed code 8 on every tune (including the internal retune caused by
+    // an LO ppm correction change). Restore the user's VGA fields after any retune so changing
+    // frequency, bandwidth or ppm does not silently reset this stage.
+    const bool setVga = settingsKeys.contains("vgaCode") || force || retuned || swAgcStopping || tunerReinitialized;
+    const bool setVgaMode = settingsKeys.contains("vgaMode") || force || retuned || swAgcStopping || tunerReinitialized;
+    const bool setLth = settingsKeys.contains("lnaVthHigh") || force || tunerReinitialized;
+    const bool setLtl = settingsKeys.contains("lnaVthLow") || force || tunerReinitialized;
+    const bool setMth = settingsKeys.contains("mixVthHigh") || force || tunerReinitialized;
+    const bool setMtl = settingsKeys.contains("mixVthLow") || force || tunerReinitialized;
 
     // Only talk to the tuner when one of its fields actually changed: unrelated settings
     // (sample rate, corrections, ...) must not put an I2C round trip on the bus.
@@ -3329,43 +3410,43 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         }
     }
     // R25 (0x19) bit 7 = PWD_RFFILT, RF tracking filter power (R820T2 register description:
-    // 0 = off, 1 = on). R25 is above the readable block (R0..R0F), so it is written as a
-    // whole byte with the bits the driver itself leaves: 0x6c (polyfil 0x60 | 0x0c) plus
-    // bit 7 when checked. Write-only: nothing can read it back; the transfer result is checked.
-    if (rawOk && (settingsKeys.contains("rfFiltPwr") || force)) {
-        const uint8_t r19 = (uint8_t) (0x6c | (settings.m_rfFiltPwr ? 0x80 : 0x00));
-        if (r82xxWriteForced(m_dev, 0x19, r19)) {
+    // 0 = off, 1 = on). R25 is above the readable block (R0..R0F), so it is write-only; a
+    // masked write through the driver's shadow preserves the power/ring bits the driver set.
+    if (rawOk && (settingsKeys.contains("rfFiltPwr") || force || tunerReinitialized))
+    {
+        if (r82xxWriteMasked(m_dev, 0x19, settings.m_rfFiltPwr ? 0x80 : 0x00, 0x80)) {
             chipTouched = true;
         } else {
             qWarning("RTLSDRThread::applySettings: R25 RF filter power write failed");
         }
     }
-    // R26 (0x1A) bits 7:6 RFMUX: 00 = tracking filter in circuit, 01 = bypass, bits 1:0 are
-    // the polymux selector. Use the exact band table from librtlsdr tuner_r82xx.c freq_ranges[]
-    // (see rtlSdrDefaultRfMuxPloe): < 310 MHz filter in circuit, >= 310 MHz bypass. The switch
-    // state is auto-set to that band default when tuning and is still explicitly settable:
-    // checked forces bypass (bit 6), unchecked forces filter in circuit (earlier design).
-    // Bits 5:4 select the internal LNA/MIX hardware AGC clock (R1A[5:4]); bit 3 keeps the
-    // PLL 8 kHz autotune setting the driver uses (a bare 0x20 used to clear it).
-    if (rawOk && (settingsKeys.contains("rfFiltBypass") || settingsKeys.contains("agcClock")
-                  || retuned || force))
+    // Internal LNA/MIX hardware AGC update clock: R16 (0x10)[2] is agc_clk_s2 and R26
+    // (0x1A)[5:4] is agc_clks1,s0. Combined: 000 = 1 kHz, 111 = 250 Hz, 110 = 60 Hz.
+    // librtlsdr's digital-TV init leaves R16[2]=1, so 1 kHz also has to clear that bit.
+    // Both registers are write-only (above the readable R0..R0F block); masked writes keep
+    // the driver's divider/crystal and RFMUX/polymux/PLL-autotune bits intact.
+    if (rawOk && (settingsKeys.contains("agcClock") || force || tunerReinitialized))
     {
-        const qint64 deviceFreq = DeviceSampleSource::calculateDeviceCenterFrequency(
-                settings.m_centerFrequency,
-                settings.m_transverterDeltaFrequency,
-                settings.m_log2Decim,
-                (DeviceSampleSource::fcPos_t) settings.m_fcPos,
-                settings.m_devSampleRate,
-                DeviceSampleSource::FrequencyShiftScheme::FSHIFT_STD,
-                settings.m_transverterMode);
-        const uint8_t driverMux = rtlSdrDefaultRfMuxPloe((quint64) deviceFreq);
-        const uint8_t polymux = driverMux & 0x03;
-        const uint8_t r26 = (uint8_t) (0x08 | rtlSdrAgcClockBits(settings.m_agcClock)
-                                       | polymux | (settings.m_rfFiltBypass ? 0x40 : 0x00));
-        if (r82xxWriteForced(m_dev, 0x1a, r26)) {
+        const uint8_t agcClockS2 = (settings.m_agcClock == RTLSDRSettings::AGC_CLOCK_1KHZ) ? 0x00 : 0x04;
+        const uint8_t r26Clock = rtlSdrAgcClockBits(settings.m_agcClock);
+        if (r82xxWriteMasked(m_dev, 0x10, agcClockS2, 0x04)
+                && r82xxWriteMasked(m_dev, 0x1a, r26Clock, 0x30)) {
             chipTouched = true;
         } else {
-            qWarning("RTLSDRThread::applySettings: R26 RF mux write failed");
+            qWarning("RTLSDRThread::applySettings: R82xx AGC clock write failed");
+        }
+    }
+    // R26 (0x1A) bit 6 is RFMUX bypass (0 = tracking filter in circuit, 1 = bypass). The
+    // driver owns the band table (including the LO-offset band choice and Blog V4 HF bypass),
+    // so the plugin never rewrites the band fields during a retune. Apply an explicit setting
+    // or a forced/reinitialised restore as a masked bit-6 write, preserving R26's polymux,
+    // PLL autotune and AGC clock bits exactly as the driver left them.
+    if (rawOk && (settingsKeys.contains("rfFiltBypass") || force || tunerReinitialized))
+    {
+        if (r82xxWriteMasked(m_dev, 0x1a, settings.m_rfFiltBypass ? 0x40 : 0x00, 0x40)) {
+            chipTouched = true;
+        } else {
+            qWarning("RTLSDRThread::applySettings: R26 RF bypass write failed");
         }
     }
 
@@ -3373,7 +3454,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     // clamped to its documented field range and verified by readback. The three IF_AGC_MAN
     // fields are handled together below because they form one signed 14-bit value plus its
     // output-enable bit.
-    if (rawOk && (settingsKeys.contains("rtlAgc") || force || swAgcStopping)) {
+    if (rawOk && (settingsKeys.contains("rtlAgc") || force || swAgcStopping || tunerReinitialized)) {
         const QMap<QString, int> oldMap = parseFieldString(m_settings.m_rtlAgc);
         const QMap<QString, int> newMap = parseFieldString(settings.m_rtlAgc);
         const bool loopOwnsIfAgc = swAgcOn;
@@ -3491,7 +3572,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                                     settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
 
     if (rawOk && (settingsKeys.contains("swAgc") || settingsKeys.contains("agcMode") || force
-                  || (settingsKeys.contains("agc") && settings.m_agc))) {
+                  || tunerReinitialized || (settingsKeys.contains("agc") && settings.m_agc))) {
         m_centerTimer.stop();
         adsbAgcStop();
         if (swAgcOn) {
@@ -3503,11 +3584,29 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                 } else {
                     qWarning("RTLSDRThread::applySettings: could not start Software AGC");
                 }
-            } else if (rtl2832EnsureSafeIfAgcDrive(m_dev, &ifAgcDriveChanged)
-                       && r82xxWriteField(m_dev, 0x0c, 0x10, 0x10)) {
-                chipTouched = true;
             } else {
-                qWarning("RTLSDRThread::applySettings: could not restore Software AGC pin mode");
+                bool stagesRestored = true;
+                if (tunerReinitialized) {
+                    const int l = m_swAgcLnaTarget.load();
+                    const int m = m_swAgcMixTarget.load();
+                    const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
+                    if (swAgcApplyStages(l, m, w, false)) {
+                        m_swAgcLnaApplied.store(l);
+                        m_swAgcMixApplied.store(m);
+                        m_swAgcApplied.store(w);
+                        m_agcIfVal.store(w);
+                        m_swAgcDriven.store(w);
+                    } else {
+                        stagesRestored = false;
+                    }
+                }
+                if (stagesRestored
+                        && rtl2832EnsureSafeIfAgcDrive(m_dev, &ifAgcDriveChanged)
+                        && r82xxWriteField(m_dev, 0x0c, 0x10, 0x10)) {
+                    chipTouched = true;
+                } else {
+                    qWarning("RTLSDRThread::applySettings: could not restore Software AGC pin mode");
+                }
             }
         } else if (m_swAgcActive.load()) {
             // Software AGC OFF: the manual LNA/MIX/VGA registers were restored above while
@@ -3525,7 +3624,9 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
     if (rawOk && !controlFaulted() && (chipTouched || force
         || settingsKeys.contains("rfBandwidth")
         || settingsKeys.contains("centerFrequency")
-        || settingsKeys.contains("devSampleRate"))) {
+        || settingsKeys.contains("devSampleRate")
+        || settingsKeys.contains("loPpmCorrection")
+        || settingsKeys.contains("noModMode"))) {
         readChipRegisters();
     }
     // The 30-field RTL2832U AGC readback is only needed when a field changed (the field
@@ -3587,6 +3688,9 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         m_settings.m_log2Decim = previousSettings.m_log2Decim;
         m_settings.m_transverterMode = previousSettings.m_transverterMode;
         m_settings.m_transverterDeltaFrequency = previousSettings.m_transverterDeltaFrequency;
+    }
+    if (!ppmOk) {
+        m_settings.m_loPpmCorrection = previousSettings.m_loPpmCorrection;
     }
     if (swAgcOn && settings.m_swAgcProfile == RTLSDRSettings::SWAGC_PROFILE_ADSB
             && (settingsKeys.contains("swAgcProfile") || settingsKeys.contains("swAgc") || force)) {
