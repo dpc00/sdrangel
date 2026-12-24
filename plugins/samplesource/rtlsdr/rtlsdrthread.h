@@ -35,8 +35,9 @@
 #include "rtlsdrfields.h"
 class QJsonObject;
 
-// True when all raw R82xx/RTL2832U register access exports are present in the loaded
-// librtlsdr; false with a stock librtlsdr (the plugin then falls back to the standard API).
+// True when all raw R82xx/RTL2832U register access exports (including the masked R82xx
+// write) are present in the loaded librtlsdr; false with a stock librtlsdr (the plugin then
+// falls back to the standard API). Callers must also check the tuner is R820T/R828D.
 bool rtlsdrRawRegisterAccessAvailable();
 
 #include "dsp/replaybuffer.h"

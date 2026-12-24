@@ -869,9 +869,12 @@ bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QS
 
     // Follow the original librtlsdr R820T band table whenever the frequency is chosen (or on a
     // forced load): the tracking filter is in circuit below 310 MHz and bypassed at 310 MHz
-    // and above. Put the effective state into the setting so the RF filter bypass switch shows
-    // it automatically; the user can still toggle the switch afterwards to override it.
+    // and above. The driver applies the table to the LO frequency (RF + IF), and Blog V4/V4L
+    // dongles upconvert and force bypass at HF, so mirror that decision here for the UI switch.
     if (force || settingsKeys.contains("centerFrequency")
+        || settingsKeys.contains("devSampleRate")
+        || settingsKeys.contains("log2Decim")
+        || settingsKeys.contains("fcPos")
         || settingsKeys.contains("transverterMode")
         || settingsKeys.contains("transverterDeltaFrequency"))
     {
@@ -883,7 +886,11 @@ bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QS
                 settings.m_devSampleRate,
                 DeviceSampleSource::FrequencyShiftScheme::FSHIFT_STD,
                 settings.m_transverterMode);
-        const bool bandBypass = rtlSdrDefaultRfFilterBypass((quint64) deviceFreq);
+        const bool blogV4 = m_deviceDescription.contains(QStringLiteral("Blog V4"));
+        const qint64 effectiveBw = (settings.m_rfBandwidth > 0)
+                ? settings.m_rfBandwidth : settings.m_devSampleRate;
+        const bool bandBypass = rtlSdrDefaultRfFilterBypassForTuning(
+                (quint64) deviceFreq, effectiveBw, blogV4);
 
         if (settings.m_rfFiltBypass != bandBypass)
         {
@@ -1062,7 +1069,7 @@ int RTLSDRInput::webapiSettingsGet(
     (void) errorMessage;
     response.setRtlSdrSettings(new SWGSDRangel::SWGRtlSdrSettings());
     response.getRtlSdrSettings()->init();
-    webapiFormatDeviceSettings(response, m_settings);
+    webapiFormatDeviceSettings(response, m_settings, hasRawRegisterAccess());
     return 200;
 }
 
@@ -1257,7 +1264,7 @@ int RTLSDRInput::webapiSettingsPutPatch(
         m_guiMessageQueue->push(msgToGUI);
     }
 
-    webapiFormatDeviceSettings(response, settings);
+    webapiFormatDeviceSettings(response, settings, hasRawRegisterAccess());
     return 200;
 }
 
@@ -1418,7 +1425,17 @@ void RTLSDRInput::webapiUpdateDeviceSettings(
     }
 }
 
-void RTLSDRInput::webapiFormatDeviceSettings(SWGSDRangel::SWGDeviceSettings& response, const RTLSDRSettings& settings)
+void RTLSDRInput::webapiFormatDeviceSettings(
+        SWGSDRangel::SWGDeviceSettings& response,
+        const RTLSDRSettings& settings)
+{
+    webapiFormatDeviceSettings(response, settings, rtlsdrRawRegisterAccessAvailable());
+}
+
+void RTLSDRInput::webapiFormatDeviceSettings(
+        SWGSDRangel::SWGDeviceSettings& response,
+        const RTLSDRSettings& settings,
+        bool rawRegisterAccess)
 {
     if (response.getRtlSdrSettings()->getTitle()) {
         *response.getRtlSdrSettings()->getTitle() = settings.m_title;
@@ -1453,7 +1470,7 @@ void RTLSDRInput::webapiFormatDeviceSettings(SWGSDRangel::SWGDeviceSettings& res
     response.getRtlSdrSettings()->setAgcClock(settings.m_agcClock);
     response.getRtlSdrSettings()->setRfFiltPwr(settings.m_rfFiltPwr ? 1 : 0);
     response.getRtlSdrSettings()->setRfFiltBypass(settings.m_rfFiltBypass ? 1 : 0);
-    const bool rawOk = rtlsdrRawRegisterAccessAvailable();
+    const bool rawOk = rawRegisterAccess;
     response.getRtlSdrSettings()->setSwAgc((rawOk && settings.m_swAgc) ? 1 : 0);
     response.getRtlSdrSettings()->setSwAgcTarget(settings.m_swAgcTargetDb);
     response.getRtlSdrSettings()->setSwAgcProfile(settings.m_swAgcProfile);
@@ -1752,7 +1769,15 @@ int RTLSDRInput::getDeBestLna() const { return m_rtlSDRThread ? m_rtlSDRThread->
 int RTLSDRInput::getIfBandwidthHz() const { return m_rtlSDRThread ? m_rtlSDRThread->ifBandwidthHz() : -1; }
 int RTLSDRInput::getFirSumHalf() const { return m_rtlSDRThread ? m_rtlSDRThread->firSumHalf() : -1; }
 bool RTLSDRInput::getFirTaps(int taps[16]) const { return m_rtlSDRThread ? m_rtlSDRThread->firTaps(taps) : false; }
-bool RTLSDRInput::hasRawRegisterAccess() const { return rtlsdrRawRegisterAccessAvailable(); }
+bool RTLSDRInput::hasRawRegisterAccess() const
+{
+    rtlsdr_tuner tunerType = m_tunerType;
+    if ((tunerType == RTLSDR_TUNER_UNKNOWN) && m_dev) {
+        tunerType = rtlsdr_get_tuner_type(m_dev);
+    }
+    return ((tunerType == RTLSDR_TUNER_R820T) || (tunerType == RTLSDR_TUNER_R828D))
+            && rtlsdrRawRegisterAccessAvailable();
+}
 void RTLSDRInput::clearDeResult() { if (m_rtlSDRThread) m_rtlSDRThread->clearDeResult(); }
 void RTLSDRInput::requestDeStop() { if (m_rtlSDRThread) m_rtlSDRThread->requestDeStop(); }
 void RTLSDRInput::requestDeStart() { if (m_rtlSDRThread) m_rtlSDRThread->requestDeStart(); }

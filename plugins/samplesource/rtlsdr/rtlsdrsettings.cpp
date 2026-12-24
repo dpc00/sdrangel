@@ -236,7 +236,7 @@ void RTLSDRSettings::resetToDefaults()
 	m_lnaVthLow = 3;
 	m_mixVthHigh = 7;       // R0E as the driver leaves it: 0x75
 	m_mixVthLow = 5;
-	m_agcClock = AGC_CLOCK_60HZ; // R1A[5:4] as the driver leaves it: 0x20 (60 Hz)
+	m_agcClock = AGC_CLOCK_60HZ; // R16[2]=1 + R26[5:4]=10 as the driver leaves it (60 Hz)
 	m_rfFiltPwr = true;   // R25 as the driver leaves it: bit 7 set, signal path on
 	m_rfFiltBypass = false;  // set from the driver band table on tune: bypass >= 310 MHz, filter in circuit below
 	m_swAgc = false;

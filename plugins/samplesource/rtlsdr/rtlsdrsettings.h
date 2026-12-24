@@ -68,7 +68,7 @@ struct RTLSDRSettings {
 		AGC_CLOCK_60HZ = 2,  //!< R1A[5:4] = 10: internal AGC loop update 60 Hz (librtlsdr default)
 		AGC_CLOCK_COUNT = 3
 	} agcClock_t;
-	int m_agcClock;      //!< R1A[5:4] R820T internal LNA/MIX hardware AGC clock
+	int m_agcClock;      //!< R16[2] + R26[5:4] R820T internal LNA/MIX hardware AGC clock
 	bool m_rfFiltPwr;    //!< R25[7] PWD_RFFILT, RF tracking filter power (write-only)
 	bool m_rfFiltBypass; //!< force R26[7:6] RFMUX bypass (write-only); set to the driver band default on tune
 	bool m_swAgc;        //!< software AGC: plugin loop drives the RTL2832U IF_AGC pin (IF_AGC_MAN)
@@ -134,8 +134,9 @@ struct RTLSDRSettings {
 //   < 310 MHz   tracking filter in circuit: RFMUX=00, polymux=02 -> 0x02
 //   310..587    bypass:                     RFMUX=01, polymux=01 -> 0x41
 //   >= 588 MHz  bypass:                     RFMUX=01, polymux=00 -> 0x40
-// The driver re-applies this table on every frequency change; the plugin follows it and
-// mirrors the resulting bypass state in the RF filter bypass switch (still user-overridable).
+// The driver applies this table to the tuner LO frequency (RF + IF), not the RF frequency.
+// Only the plugin's UI mirror and the legacy helper use RF frequency; use
+// rtlSdrDefaultRfFilterBypassForTuning() when matching what the driver programs.
 static inline quint8 rtlSdrDefaultRfMuxPloe(quint64 frequencyHz)
 {
     const quint64 mhz = frequencyHz / 1000000ULL;
@@ -148,13 +149,74 @@ static inline quint8 rtlSdrDefaultRfMuxPloe(quint64 frequencyHz)
     return 0x40;
 }
 
+// Mirror of the IF offset chosen by librtlsdr r82xx_set_bandwidth() for an RF bandwidth
+// request. Used only to predict the driver's band decision for the UI bypass switch.
+static inline qint64 rtlSdrR82xxIntFreqHz(qint64 bw)
+{
+    if (bw > 7000000) {
+        return 4570000;
+    }
+    if (bw > 6000000) {
+        return 4570000;
+    }
+    if (bw > 1700000 + 350000 + 380000) {
+        return 3570000;
+    }
+
+    static const qint64 lowPassBw[] = {
+        1700000, 1600000, 1550000, 1450000, 1200000,
+        900000, 700000, 550000, 450000, 350000
+    };
+    qint64 intFreq = 2300000;
+    qint64 realBw = 0;
+
+    if (bw > 1700000 + 350000) {
+        bw -= 380000;
+        intFreq += 380000;
+        realBw += 380000;
+    }
+    if (bw > 1700000) {
+        bw -= 350000;
+        intFreq += 350000;
+        realBw += 350000;
+    }
+
+    int i = 0;
+    for (; i < (int) (sizeof(lowPassBw) / sizeof(lowPassBw[0])); ++i) {
+        if (bw > lowPassBw[i]) {
+            break;
+        }
+    }
+    --i;
+    if (i < 0) {
+        i = 0;
+    }
+    realBw += lowPassBw[i];
+    intFreq -= realBw / 2;
+    return intFreq;
+}
+
 static inline bool rtlSdrDefaultRfFilterBypass(quint64 frequencyHz)
 {
     return (rtlSdrDefaultRfMuxPloe(frequencyHz) & 0x40) != 0;
 }
 
-// R1A[5:4] AGC clock selector values from the R820T register description and the
-// librtlsdr tuner_r82xx.c initialisation comments (R10 keeps the s2 bit clear).
+// Predict the bypass bit the driver chooses on a retune. blogV4 is true for RTL-SDR Blog
+// V4/V4L dongles, which upconvert below 28.8 MHz and force tracking-filter bypass at HF.
+static inline bool rtlSdrDefaultRfFilterBypassForTuning(quint64 frequencyHz, qint64 rfBandwidthHz, bool blogV4)
+{
+    if (blogV4 && (frequencyHz <= 28800000ULL)) {
+        return true;
+    }
+    const quint64 tuningFreq = (blogV4 && (frequencyHz < 28800000ULL))
+            ? (frequencyHz + 28800000ULL) : frequencyHz;
+    const quint64 loFreq = tuningFreq + (quint64) rtlSdrR82xxIntFreqHz(rfBandwidthHz);
+    return rtlSdrDefaultRfFilterBypass(loFreq);
+}
+
+// R26[5:4] `agc_clks1,s0` values. R16[2] (`agc_clk_s2`) is the third select bit and is
+// written separately: librtlsdr leaves it 1, so 60 Hz is 110 and 250 Hz is 111; 1 kHz is
+// 000 and needs R16[2] cleared as well as R26[5:4]=00.
 static inline quint8 rtlSdrAgcClockBits(int agcClock)
 {
     if (agcClock == RTLSDRSettings::AGC_CLOCK_1KHZ) return 0x00;

@@ -208,6 +208,10 @@ public:
 	static void webapiFormatDeviceSettings(
         SWGSDRangel::SWGDeviceSettings& response,
         const RTLSDRSettings& settings);
+	static void webapiFormatDeviceSettings(
+        SWGSDRangel::SWGDeviceSettings& response,
+        const RTLSDRSettings& settings,
+        bool rawRegisterAccess);
 
     static void webapiUpdateDeviceSettings(
         RTLSDRSettings& settings,
