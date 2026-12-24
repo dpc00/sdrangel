@@ -48,6 +48,12 @@
 #include <QHeaderView>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTableView>
+#include <QCursor>
+#include <QMouseEvent>
+#include <QTimer>
+#include <QApplication>
 #include <QDialogButtonBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -93,6 +99,147 @@
 #include "adsbosmtemplateserver.h"
 #include "gui/fastitemdelegate.h"
 #include "gui/fastheaderview.h"
+
+// Header for the aircraft table with a fast horizontal auto-scroll while dragging a
+// column. QHeaderView restarts its own auto-scroll timer on every mouse move (resetting
+// it to 1 px per tick), and ignores positions outside the viewport, so dragging a column
+// across a wide table crawls or stalls. This scrolls the table smoothly and keeps the
+// drag target updated while the pointer is at or beyond either edge.
+class ADSBAircraftHeaderView : public FastHeaderView
+{
+public:
+    explicit ADSBAircraftHeaderView(QTableView *view) :
+        FastHeaderView(Qt::Horizontal, view),
+        m_view(view),
+        m_resizing(false),
+        m_dragging(false)
+    {
+        setAutoScroll(false);
+        m_scrollTimer.setInterval(16);
+        connect(&m_scrollTimer, &QTimer::timeout, this, [this]() { autoScrollStep(); });
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        m_dragStartPos = mousePos(e);
+        const int logical = logicalIndexAt(m_dragStartPos);
+        m_resizing = true;
+        if (logical >= 0)
+        {
+            const int sectionStart = sectionViewportPosition(logical);
+            const int grip = style()->pixelMetric(QStyle::PM_HeaderGripMargin);
+            const int sectionEnd = sectionStart + sectionSize(logical);
+            m_resizing = (m_dragStartPos.x() < sectionStart + grip) || (m_dragStartPos.x() > sectionEnd - grip);
+        }
+        m_dragging = false;
+        m_scrollTimer.stop();
+        FastHeaderView::mousePressEvent(e);
+    }
+
+    void mouseMoveEvent(QMouseEvent *e) override
+    {
+        const QPoint pos = mousePos(e);
+        FastHeaderView::mouseMoveEvent(e);
+        if ((e->buttons() & Qt::LeftButton) && !m_resizing)
+        {
+            if (!m_dragging && ((pos - m_dragStartPos).manhattanLength() >= QApplication::startDragDistance())) {
+                m_dragging = true;
+            }
+            if (m_dragging) {
+                updateAutoScroll(pos);
+            }
+        }
+        else
+        {
+            m_scrollTimer.stop();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent *e) override
+    {
+        m_scrollTimer.stop();
+        m_dragging = false;
+        FastHeaderView::mouseReleaseEvent(e);
+    }
+
+private:
+    QTableView *m_view;
+    QTimer m_scrollTimer;
+    QPoint m_dragStartPos;
+    bool m_resizing;
+    bool m_dragging;
+
+    static QPoint mousePos(const QMouseEvent *e)
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        return e->position().toPoint();
+#else
+        return e->pos();
+#endif
+    }
+
+    void updateAutoScroll(const QPoint& pos)
+    {
+        const int width = viewport()->width();
+        const int margin = qBound(24, width / 8, 64);
+        if ((pos.x() < margin) || (pos.x() >= width - margin)) {
+            if (!m_scrollTimer.isActive()) {
+                m_scrollTimer.start();
+            }
+        } else {
+            m_scrollTimer.stop();
+        }
+    }
+
+    void autoScrollStep()
+    {
+        if (!m_dragging || !(QApplication::mouseButtons() & Qt::LeftButton)) {
+            m_scrollTimer.stop();
+            m_dragging = false;
+            return;
+        }
+
+        const int width = viewport()->width();
+        const int margin = qBound(24, width / 8, 64);
+        const QPoint pos = viewport()->mapFromGlobal(QCursor::pos());
+        int direction = 0;
+        if (pos.x() < margin) {
+            direction = -1;
+        } else if (pos.x() >= width - margin) {
+            direction = 1;
+        }
+        if (direction == 0) {
+            m_scrollTimer.stop();
+            return;
+        }
+
+        const int distance = (direction < 0) ? (margin - pos.x()) : (pos.x() - (width - margin));
+        const double intensity = qBound(0.0, (double) distance / (double) margin, 1.0);
+        const int step = 8 + (int) (24.0 * intensity);
+
+        QScrollBar *scrollBar = m_view->horizontalScrollBar();
+        if (scrollBar)
+        {
+            const int oldValue = scrollBar->value();
+            scrollBar->setValue(oldValue + direction * step);
+            if (scrollBar->value() == oldValue) {
+                m_scrollTimer.stop();
+                return;
+            }
+        }
+
+        // Re-deliver the drag at the edge so QHeaderView recomputes the target section
+        // with the new scroll offset, even when the pointer is outside the header.
+        const int x = (direction < 0) ? 1 : (width - 2);
+        const int y = qBound(0, pos.y(), height() - 1);
+        const QPointF localPos(x, y);
+        const QPointF globalPos = viewport()->mapToGlobal(localPos.toPoint());
+        QMouseEvent move(QEvent::MouseMove, localPos, globalPos,
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport(), &move);
+    }
+};
 
 static const unsigned char colors[3*64] = {
     0x00, 0x00, 0x00,
@@ -2182,70 +2329,6 @@ void ADSBDemodGUI::columnMenuRequested(QPoint pos)
     const QString *tips = ADSBAircraftTableModel::columnTips();
 
     QMenu menu(this);
-    QHeaderView *header = ui->adsbData->horizontalHeader();
-
-
-    // Dragging a column across a wide table is awkward (the header auto-scroll is very slow),
-    // so offer explicit moves for the column under the cursor as well.
-    const int clickedLogical = header->logicalIndexAt(pos);
-    if ((clickedLogical >= 0) && !ui->adsbData->isColumnHidden(clickedLogical))
-    {
-        const int visual = header->visualIndex(clickedLogical);
-        auto visibleVisualBefore = [this, header](int visualIndex) {
-            for (int v = visualIndex - 1; v >= 0; v--) {
-                int logical = header->logicalIndex(v);
-                if ((logical >= 0) && !ui->adsbData->isColumnHidden(logical)) {
-                    return v;
-                }
-            }
-            return -1;
-        };
-        auto visibleVisualAfter = [this, header](int visualIndex) {
-            for (int v = visualIndex + 1; v < ADSBDEMOD_COLUMNS; v++) {
-                int logical = header->logicalIndex(v);
-                if ((logical >= 0) && !ui->adsbData->isColumnHidden(logical)) {
-                    return v;
-                }
-            }
-            return -1;
-        };
-        auto moveColumnTo = [this, header, clickedLogical](int targetVisual) {
-            int current = header->visualIndex(clickedLogical);
-            if (current == targetVisual) {
-                return;
-            }
-            header->moveSection(current, targetVisual);
-            if (m_columnLayoutReady) {
-                saveColumnLayout();
-            }
-        };
-
-        int firstVisible = 0;
-        while ((firstVisible < ADSBDEMOD_COLUMNS) && ui->adsbData->isColumnHidden(header->logicalIndex(firstVisible))) {
-            firstVisible++;
-        }
-        int lastVisible = ADSBDEMOD_COLUMNS - 1;
-        while ((lastVisible >= 0) && ui->adsbData->isColumnHidden(header->logicalIndex(lastVisible))) {
-            lastVisible--;
-        }
-        const int leftVisual = visibleVisualBefore(visual);
-        const int rightVisual = visibleVisualAfter(visual);
-
-        QAction *moveLeft = menu.addAction(tr("Move column left"));
-        moveLeft->setEnabled(leftVisual >= 0);
-        connect(moveLeft, &QAction::triggered, this, [moveColumnTo, leftVisual]() { moveColumnTo(leftVisual); });
-        QAction *moveRight = menu.addAction(tr("Move column right"));
-        moveRight->setEnabled(rightVisual >= 0);
-        connect(moveRight, &QAction::triggered, this, [moveColumnTo, rightVisual]() { moveColumnTo(rightVisual); });
-        QAction *moveFirst = menu.addAction(tr("Move column to front"));
-        moveFirst->setEnabled(visual != firstVisible);
-        connect(moveFirst, &QAction::triggered, this, [moveColumnTo, firstVisible]() { moveColumnTo(firstVisible); });
-        QAction *moveLast = menu.addAction(tr("Move column to end"));
-        moveLast->setEnabled(visual != lastVisible);
-        connect(moveLast, &QAction::triggered, this, [moveColumnTo, lastVisible]() { moveColumnTo(lastVisible); });
-        menu.addSeparator();
-    }
-
     QMap<QString, QMenu*> categoryMenus;
 
     // The categories are created first and in rank order. A submenu is placed where it is added,
@@ -3254,7 +3337,7 @@ ADSBDemodGUI::ADSBDemodGUI(PluginAPI* pluginAPI, DeviceUISet *deviceUISet, Baseb
 
     ui->statsTable->setItemDelegate(new FastItemDelegate(ui->statsTable));
     ui->statsTable->setHorizontalHeader(new FastHeaderView(Qt::Horizontal, ui->statsTable));
-    ui->adsbData->setHorizontalHeader(new FastHeaderView(Qt::Horizontal, ui->adsbData));
+    ui->adsbData->setHorizontalHeader(new ADSBAircraftHeaderView(ui->adsbData));
 
     setSizePolicy(rollupContents->sizePolicy());
     rollupContents->arrangeRollups();
