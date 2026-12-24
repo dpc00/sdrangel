@@ -54,6 +54,7 @@
 #include <QMouseEvent>
 #include <QTimer>
 #include <QApplication>
+#include <QPainter>
 #include <QDialogButtonBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -239,6 +240,88 @@ private:
                          Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(viewport(), &move);
     }
+};
+
+// Numbers stay right-aligned within a centred block spanning the widest value in the
+// column. That keeps decimal points lined up, while the whitespace in the column is split
+// evenly on both sides of the block instead of pinning everything to the next column.
+class ADSBAircraftItemDelegate : public FastItemDelegate
+{
+public:
+    explicit ADSBAircraftItemDelegate(QObject *parent = nullptr) : FastItemDelegate(parent) {}
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const QVariant alignment = index.data(Qt::TextAlignmentRole);
+        if (!alignment.isValid() || ((alignment.toInt() & Qt::AlignHorizontal_Mask) != Qt::AlignRight)) {
+            FastItemDelegate::paint(painter, option, index);
+            return;
+        }
+
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+
+        const bool selected = opt.state.testFlag(QStyle::State_Selected);
+        const QPalette::ColorGroup group = opt.state.testFlag(QStyle::State_Enabled)
+            ? (opt.state.testFlag(QStyle::State_Active) ? QPalette::Active : QPalette::Inactive)
+            : QPalette::Disabled;
+
+        if (selected) {
+            painter->fillRect(opt.rect, opt.palette.brush(group, QPalette::Highlight));
+        } else if (opt.backgroundBrush.style() != Qt::NoBrush) {
+            painter->fillRect(opt.rect, opt.backgroundBrush);
+        } else if (opt.features.testFlag(QStyleOptionViewItem::Alternate)) {
+            painter->fillRect(opt.rect, opt.palette.brush(group, QPalette::AlternateBase));
+        }
+
+        QRect content = opt.rect.adjusted(3, 0, -3, 0);
+        if ((content.width() <= 0) || opt.text.isEmpty()) {
+            return;
+        }
+
+        const QAbstractItemModel *model = index.model();
+        const QString fontKey = opt.font.toString();
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if ((m_lastWidthUpdate == 0) || (now - m_lastWidthUpdate >= 500))
+        {
+            m_maxWidth.clear();
+            m_fontKeys.clear();
+            m_lastWidthUpdate = now;
+        }
+        int maxWidth = 0;
+        if (m_fontKeys.value(index.column()) == fontKey)
+        {
+            maxWidth = m_maxWidth.value(index.column(), 0);
+            if (maxWidth < opt.fontMetrics.horizontalAdvance(opt.text)) {
+                maxWidth = opt.fontMetrics.horizontalAdvance(opt.text);
+                m_maxWidth[index.column()] = maxWidth;
+            }
+        }
+        else
+        {
+            for (int row = 0; row < model->rowCount(); row++) {
+                const QString text = model->index(row, index.column()).data(Qt::DisplayRole).toString();
+                if (!text.isEmpty()) {
+                    maxWidth = std::max(maxWidth, opt.fontMetrics.horizontalAdvance(text));
+                }
+            }
+            m_maxWidth[index.column()] = maxWidth;
+            m_fontKeys[index.column()] = fontKey;
+        }
+
+        const int blockWidth = std::min(maxWidth, content.width());
+        const int blockLeft = content.left() + (content.width() - blockWidth) / 2;
+        const QRect block(blockLeft, content.top(), blockWidth, content.height());
+        const QString text = opt.fontMetrics.elidedText(opt.text, opt.textElideMode, block.width());
+        painter->setPen(opt.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text));
+        painter->setFont(opt.font);
+        painter->drawText(block, Qt::AlignRight | Qt::AlignVCenter, text);
+    }
+
+private:
+    mutable QHash<int, int> m_maxWidth;
+    mutable QHash<int, QString> m_fontKeys;
+    mutable qint64 m_lastWidthUpdate = 0;
 };
 
 static const unsigned char colors[3*64] = {
@@ -3451,7 +3534,7 @@ ADSBDemodGUI::ADSBDemodGUI(PluginAPI* pluginAPI, DeviceUISet *deviceUISet, Baseb
     m_aircraftProxy->setSortRole(ADSBAircraftTableModel::SortRole);
     m_aircraftProxy->setDynamicSortFilter(true);
     ui->adsbData->setModel(m_aircraftProxy);
-    ui->adsbData->setItemDelegate(new FastItemDelegate(ui->adsbData));
+    ui->adsbData->setItemDelegate(new ADSBAircraftItemDelegate(ui->adsbData));
     ui->channelPower->setFixedSize(
         ui->channelPower->fontMetrics().horizontalAdvance("-100.0 dB") + 2,
         ui->channelPower->sizeHint().height());
