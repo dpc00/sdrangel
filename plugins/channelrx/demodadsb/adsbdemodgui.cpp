@@ -2075,11 +2075,14 @@ bool ADSBDemodGUI::applySavedColumnLayout()
         m_settings.m_columnSizes[i] = hiddenColumn ? 0 : (width > 0 ? width : ui->adsbData->columnWidth(i));
     }
 
-    for (int i = 0; i < ADSBDEMOD_COLUMNS; i++)
+    // Move by desired visual position from left to right. Moving in logical-column order
+    // corrupts the order, because each move shifts the sections after it.
+    for (int visual = 0; visual < ADSBDEMOD_COLUMNS; visual++)
     {
-        int current = header->visualIndex(i);
-        if (current != m_settings.m_columnIndexes[i]) {
-            header->moveSection(current, m_settings.m_columnIndexes[i]);
+        int logical = sortedOrder[visual].second;
+        int current = header->visualIndex(logical);
+        if (current != visual) {
+            header->moveSection(current, visual);
         }
     }
 
@@ -2117,9 +2120,18 @@ void ADSBDemodGUI::applySettingsColumnLayout()
         if (m_settings.m_columnSizes[i] > 0) {
             ui->adsbData->setColumnWidth(i, m_settings.m_columnSizes[i]);
         }
+    }
 
-        if (header->visualIndex(i) != m_settings.m_columnIndexes[i]) {
-            header->moveSection(header->visualIndex(i), m_settings.m_columnIndexes[i]);
+    QVector<int> desiredOrder(ADSBDEMOD_COLUMNS);
+    for (int i = 0; i < ADSBDEMOD_COLUMNS; i++) {
+        desiredOrder[m_settings.m_columnIndexes[i]] = i;
+    }
+    for (int visual = 0; visual < ADSBDEMOD_COLUMNS; visual++)
+    {
+        int logical = desiredOrder[visual];
+        int current = header->visualIndex(logical);
+        if (current != visual) {
+            header->moveSection(current, visual);
         }
     }
 
@@ -2170,6 +2182,70 @@ void ADSBDemodGUI::columnMenuRequested(QPoint pos)
     const QString *tips = ADSBAircraftTableModel::columnTips();
 
     QMenu menu(this);
+    QHeaderView *header = ui->adsbData->horizontalHeader();
+
+
+    // Dragging a column across a wide table is awkward (the header auto-scroll is very slow),
+    // so offer explicit moves for the column under the cursor as well.
+    const int clickedLogical = header->logicalIndexAt(pos);
+    if ((clickedLogical >= 0) && !ui->adsbData->isColumnHidden(clickedLogical))
+    {
+        const int visual = header->visualIndex(clickedLogical);
+        auto visibleVisualBefore = [this, header](int visualIndex) {
+            for (int v = visualIndex - 1; v >= 0; v--) {
+                int logical = header->logicalIndex(v);
+                if ((logical >= 0) && !ui->adsbData->isColumnHidden(logical)) {
+                    return v;
+                }
+            }
+            return -1;
+        };
+        auto visibleVisualAfter = [this, header](int visualIndex) {
+            for (int v = visualIndex + 1; v < ADSBDEMOD_COLUMNS; v++) {
+                int logical = header->logicalIndex(v);
+                if ((logical >= 0) && !ui->adsbData->isColumnHidden(logical)) {
+                    return v;
+                }
+            }
+            return -1;
+        };
+        auto moveColumnTo = [this, header, clickedLogical](int targetVisual) {
+            int current = header->visualIndex(clickedLogical);
+            if (current == targetVisual) {
+                return;
+            }
+            header->moveSection(current, targetVisual);
+            if (m_columnLayoutReady) {
+                saveColumnLayout();
+            }
+        };
+
+        int firstVisible = 0;
+        while ((firstVisible < ADSBDEMOD_COLUMNS) && ui->adsbData->isColumnHidden(header->logicalIndex(firstVisible))) {
+            firstVisible++;
+        }
+        int lastVisible = ADSBDEMOD_COLUMNS - 1;
+        while ((lastVisible >= 0) && ui->adsbData->isColumnHidden(header->logicalIndex(lastVisible))) {
+            lastVisible--;
+        }
+        const int leftVisual = visibleVisualBefore(visual);
+        const int rightVisual = visibleVisualAfter(visual);
+
+        QAction *moveLeft = menu.addAction(tr("Move column left"));
+        moveLeft->setEnabled(leftVisual >= 0);
+        connect(moveLeft, &QAction::triggered, this, [moveColumnTo, leftVisual]() { moveColumnTo(leftVisual); });
+        QAction *moveRight = menu.addAction(tr("Move column right"));
+        moveRight->setEnabled(rightVisual >= 0);
+        connect(moveRight, &QAction::triggered, this, [moveColumnTo, rightVisual]() { moveColumnTo(rightVisual); });
+        QAction *moveFirst = menu.addAction(tr("Move column to front"));
+        moveFirst->setEnabled(visual != firstVisible);
+        connect(moveFirst, &QAction::triggered, this, [moveColumnTo, firstVisible]() { moveColumnTo(firstVisible); });
+        QAction *moveLast = menu.addAction(tr("Move column to end"));
+        moveLast->setEnabled(visual != lastVisible);
+        connect(moveLast, &QAction::triggered, this, [moveColumnTo, lastVisible]() { moveColumnTo(lastVisible); });
+        menu.addSeparator();
+    }
+
     QMap<QString, QMenu*> categoryMenus;
 
     // The categories are created first and in rank order. A submenu is placed where it is added,
