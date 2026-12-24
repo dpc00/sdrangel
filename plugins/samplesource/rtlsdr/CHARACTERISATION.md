@@ -999,17 +999,21 @@ temp folder (`C:\Users\donal\AppData\Local\Temp\opencode`).
 - **What the chip reports:** in LNA AGC mode R05[4] clears but R05[3:0] stays at the last
   manual index (15); the RF indicator R03 changed from 0xF3 in manual to 0xF0 in AGC. The
   selected internal LNA AGC gain is not available as a simple register index.
-- **R1A is write-only through the raw read API:** R820T read mode always streams from R0
-  through the last register before STOP, so reading with start register 0x1A returns R0 (chip
-  ID 0x96), not R1A. The readable 16-byte block R0..R0F is the limit on the RTL2832 bridge
-  (24 bytes fails); R1A is written whole like R25/R26 and its AGC clock bits cannot be read
-  back.
-- **AGC clock control:** R1A[5:4] selects the internal LNA/MIX hardware AGC update clock.
-  Added to Wide view and WebAPI as `agcClock`: 0 = 1 kHz (`R1A[5:4] = 00`), 1 = 250 Hz
-  (`11`), 2 = 60 Hz (`10`, the librtlsdr initialisation default). The RF-mux R1A write now
-  merges the selected clock bits with the bypass/polymux and PLL autotune bit instead of
-  hard-coding 0x20. The clock affects only the tuner's built-in LNA/MIX AGC loops, not SAGC
-  or DAGC. The selector is a write-only control; its readout follows the setting.
+- **R16 and R26 are write-only through the raw read API:** R820T read mode always streams from
+  R0 through the last register before STOP, and the RTL2832 bridge stalls reads longer than 16
+  bytes (24 bytes fails). Only the readable block R0..R0F is available, so R16 (0x10) and R26
+  (0x1A), like R25, cannot be read back through a block read. The plugin writes their fields
+  with masked or whole-byte writes and follows its settings.
+- **AGC clock control:** the internal LNA/MIX hardware AGC update clock is a three-bit field:
+  `agc_clk_s2` = R16 (0x10)[2] and `agc_clks1,s0` = R26 (0x1A)[5:4]. The values are
+  000 = 1 kHz (R16[2]=0, R26[5:4]=00), 111 = 250 Hz (R16[2]=1, R26[5:4]=11), and 110 = 60 Hz
+  (R16[2]=1, R26[5:4]=10). librtlsdr's digital-TV initialisation leaves R16[2]=1 and sets
+  R26[5:4]=10 (60 Hz), so selecting 1 kHz requires clearing R16[2] as well as writing
+  R26[5:4]=00. The plugin writes both fields with masked writes so the other R16/R26 bits
+  (PLL divider, crystal drive, bypass/polymux, PLL autotune clock) are preserved. Added to
+  Wide view and WebAPI as `agcClock`: 0 = 1 kHz, 1 = 250 Hz, 2 = 60 Hz. The clock affects only
+  the tuner's built-in LNA/MIX AGC loops, not SAGC or DAGC. The selector is write-only; its
+  readout follows the setting.
 
 ## 18. External tuner research and driver findings (2026-12-21)
 
@@ -1031,13 +1035,13 @@ temp folder (`C:\Users\donal\AppData\Local\Temp\opencode`).
   −60 dBm input, 2013) and are not calibrated per R820T device or at 1090 MHz. The LNA/MIX
   tables are step increments accumulated by `r82xx_set_gain()`; our own measurements at
   1090 MHz already showed the nominal LNA steps overstating real gain changes.
-- **R1A fields** (R820T register description): bits 7:6 `rfmux` = 00 LPF tracking filter,
-  01 bypass, 10/11 HPF; bits 5:4 `agc_clks1,s0` = hardware LNA/MIX AGC clock (00 1 kHz,
-  11 250 Hz, 10 60 Hz as left by librtlsdr init; R10 bit supplies the third clock-select bit);
-  bits 3:2 `pll_auto_clks1,s0` = PLL autotune clock (00 128 kHz, 01 32 kHz, 10 8 kHz);
-  bits 1:0 polymux band/impedance selection. `r82xx_set_mux()` masks R1A with 0xc3 so tuning
-  preserves the AGC/PLL clock bits; `r82xx_set_pll()` programs 128 kHz during acquisition and
-  8 kHz after lock.
+- **R26 (0x1A) fields** (R820T register description): bits 7:6 `rfmux` = 00 LPF tracking
+  filter, 01 bypass, 10/11 HPF; bits 5:4 `agc_clks1,s0` = hardware LNA/MIX AGC clock, which
+  combine with R16 (0x10)[2] `agc_clk_s2` (000 = 1 kHz, 111 = 250 Hz, 110 = 60 Hz as left by
+  librtlsdr init); bits 3:2 `pll_auto_clks1,s0` = PLL autotune clock (00 128 kHz, 01 32 kHz,
+  10 8 kHz); bits 1:0 polymux / RFFILT band selection. `r82xx_set_mux()` masks R26 with 0xc3
+  so tuning preserves the AGC/PLL clock bits; `r82xx_set_pll()` programs 128 kHz during
+  acquisition and 8 kHz after lock.
 - Reference URLs:
   - https://www.rtl-sdr.com/wp-content/uploads/2013/08/Some-Measurements-on-E4000-and-R820-Tuners.pdf
   - https://discussions.flightaware.com/t/sdr-dongle-how-hot-can-the-input-be/16397
@@ -1058,9 +1062,11 @@ it supports keeping manual LNA-first as the default while keeping AGCs available
 ### 18.3 librtlsdr bugs found and fixed in the fork
 
 - **Raw read offsets:** `rtlsdr_r82xx_read_reg()`/`read_block(start_reg)` previously passed
-  the address to R820T read mode, which always streams from R0, so a read of R1A returned R0
+  the address to R820T read mode, which always streams from R0, so a read of 0x1A returned R0
   (0x96). Fixed the fork to read R0..R(reg+len-1) and return the requested tail, with bounds
-  checks (PR rtlsdrblog/rtl-sdr-blog#93).
+  checks (PR rtlsdrblog/rtl-sdr-blog#93). This works for offsets within the readable 16-byte
+  hardware block; a target above R0F still exceeds the RTL2832 bridge limit, so R10..R1F remain
+  effectively write-only on the device.
 - **Raw RTL2832U read errors:** `rtlsdr_rtl2832_read_reg()` returned success with data from
   an unchecked, uninitialized USB transfer. Fixed to check the transfer length directly.
 - **PLL lock reporting:** `r82xx_set_pll()` returned 0 on lock failure, so `r82xx_set_freq()`
@@ -1088,28 +1094,34 @@ it supports keeping manual LNA-first as the default while keeping AGCs available
 The R820T PLL is a fractional-N sigma-delta synthesizer with an integer divider and a
 VCO-to-mixer divider (`mix_div` 2..64). Relevant controllable fields are:
 
-- `R10` — `SEL_DIV` VCO-to-mixer divider, `REFDIV2`, crystal drive / reference divider fields.
-- `R12` — `pw_vco`/VCO current (bits 7:5; lower field value = higher current: `000` max,
-  `110` min, `111` off), dither disable bit 4, `PW_SDM` bit 3 (0 = fractional-N on,
-  1 = integer-N off), and charge-pump offset bits 2:0. RTL-SDR Blog commit `d80421b`
-  ("l-band lock optimizations", 2023) writes the full byte `0x06` on every tune:
-  `pw_vco = 000` (maximum) plus charge-pump offset `110`. Stock librtlsdr 2.0.3/osmocom
-  instead starts at `0x80` (`pw_vco = 100`) and steps to `0x60` only when lock fails.
-  This behaviour came with the `rtl-sdr-blog` fork baseline; the async-reap, STALL-retry,
-  PLL-lock and dither commits in this fork did not add it.
-- `R14` — integer divider (`Nint = 4*ni + si + 13`).
-- `R15`/`R16` — fractional sigma-delta modulator word.
-- `R1A[3:2]` — PLL autotune clock: 128 kHz / 32 kHz / 8 kHz. The driver uses 128 kHz during
-  acquisition and 8 kHz after lock; a failed-lock path must restore 8 kHz or the high-rate
-  autotune loop increases heat/current.
+- `0x10` (R16) — bits 7:5 `SEL_DIV` VCO-to-mixer divider, bit 4 `REFDIV2` reference divider,
+  bit 3 crystal drive, bit 2 `agc_clk_s2` (AGC clock-select bit, left at 1 by librtlsdr's
+  digital-TV init), bits 1:0 internal crystal capacitance.
+- `0x12` (R18) — bits 7:5 `pw_vco`/VCO current (lower field value = higher current: `000` max,
+  `110` min, `111` off), bit 4 dither disable, bit 3 `PW_SDM` (0 = fractional-N on,
+  1 = integer-N off), bits 2:1 charge-pump offset `offset[1:0]` (00 none, 01 30 µA, 10 60 µA,
+  11 90 µA), bit 0 `cp_0406` charge-pump reference voltage (0 = 0.4-1.4 V, 1 = 0.4-1.2 V).
+  RTL-SDR Blog commit `d80421b` ("l-band lock optimizations", 2023) writes the full byte `0x06`
+  on every tune: `pw_vco = 000` (maximum), dithering enabled, `PW_SDM = 0`, offset = `11`
+  (90 µA), `cp_0406 = 0`. Stock librtlsdr 2.0.3/osmocom instead starts at `0x80`
+  (`pw_vco = 100`) and steps to `0x60` only when lock fails. This behaviour came with the
+  `rtl-sdr-blog` fork baseline; the async-reap, STALL-retry, PLL-lock and dither commits in
+  this fork did not add it.
+- `0x14` (R20) — integer divider (`Nint = 4*ni + si + 13`).
+- `0x15`/`0x16` (R21/R22) — fractional sigma-delta modulator word.
+- `0x1A` (R26) bits 3:2 — PLL autotune clock: 128 kHz / 32 kHz / 8 kHz. The driver uses 128 kHz
+  during acquisition and 8 kHz after lock; a failed-lock path must restore 8 kHz or the
+  high-rate autotune loop increases heat/current.
 
 Published community findings:
 
-- **Dithering (R12[4])**: it is the fractional-N sigma-delta dither control. With dithering
-  disabled the tuning resolution becomes coarse (~439.45 Hz steps on the R820T reference
-  configuration), and GNSS/phase work found frequency error roughly doubles when dithering is
-  disabled. Default dithering on is the right general-purpose setting; dither off is only a
-  niche coherent/timing experiment.
+- **Dithering (`0x12` (R18)[4])**: it is the fractional-N sigma-delta dither control. The
+  16-bit SDM word gives ~439.45 Hz tuning steps on the R820T reference configuration;
+  dithering randomises an effective extra bit so frequencies between those steps can be
+  reached on average. With dithering disabled tuning is limited to the ~439.45 Hz steps, and
+  GNSS/phase work found frequency error roughly doubles when dithering is disabled. Default
+  dithering on is the right general-purpose setting; dither off is only a niche
+  coherent/timing experiment.
 - **VCO current and heat:** RTL-SDR Blog's max-current change is a lock-margin measure
   for L-band thermal PLL drift (their test improved a failing dongle from ~20 s to ~2 min
   before loss of lock; with passive cooling it ran indefinitely). It is not a cooling
@@ -1123,9 +1135,10 @@ Published community findings:
   build with stock `0x80` (or maximum only above ~1.5 GHz) is the right way to quantify
   the trade-off if heat reduction is the priority.
 - **Spur prevention / detuning**: the old R820T driver had a "spur prevention" path that
-  deliberately detuned the VCO onto crystal harmonics, causing tuning errors up to tens of
-  kHz. This was widely reported as worse for general SDR use than the spurs it avoided; it is
-  not a good user-facing control.
+  deliberately detuned the VCO onto a reference/xtal harmonic, causing tuning errors up to
+  tens of kHz (28 kHz observed at 144 MHz, up to about ±225 kHz reported at GSM bands). This
+  was widely reported as worse for general SDR use than the spurs it avoided; it is not a
+  good user-facing control.
 - **Lock reporting** is the useful PLL-level fix for applications; this fork already fixed
   `r82xx_set_pll()` to report lock failure and restore the post-lock autotune clock.
 

@@ -1687,7 +1687,7 @@ void RTLSDRGui::setupRegisterPanel()
     rfRowLayout->setSpacing(2);
     m_cRfFilt = new QCheckBox(rfRow);
     m_cRfFilt->setChecked(m_settings.m_rfFiltBypass);
-    m_cRfFilt->setToolTip(tr("RF filter bypass (R26[7:6]). Automatically follows the tuner's original band table when tuning: tracking filter in circuit below 310 MHz, bypassed at 310 MHz and above. Checked = bypass, unchecked = filter in path; toggling overrides the current setting. Write-only; the box shows the setting."));
+    m_cRfFilt->setToolTip(tr("RF tracking filter bypass (R26 bit 6, write-only). The tuner driver selects the band table on each retune: tracking filter in circuit below 310 MHz, bypassed at 310 MHz and above. Checked = bypass, unchecked = filter in path; toggling overrides the current setting and writes only bit 6, preserving the driver's band and PLL clock bits."));
     rfRowLayout->addWidget(m_cRfFilt);
     // SAGC switch: when on, its floating-point dB gain output drives the shared LNA/MIX/VGA
     // ladder; when off, the manual sliders determine the stage gains. Output readout is always shown.
@@ -2173,10 +2173,10 @@ void RTLSDRGui::setupRegisterPanel()
         sendSettings(200);
     });
 
-    // R820T internal LNA/MIX hardware AGC update clock, R1A[5:4]. librtlsdr leaves the
-    // digital-TV initialisation value (60 Hz); a faster loop may shorten the switch-on
-    // catch-up transient after LNA/MIX AGC has been off. SAGC has its own 20 ms loop and
-    // is not affected by this setting.
+    // R820T internal LNA/MIX hardware AGC update clock, R16[2] + R26[5:4]. librtlsdr leaves
+    // the digital-TV initialisation value R16[2]=1, R26[5:4]=10 (60 Hz); a faster loop may
+    // shorten the switch-on catch-up transient after LNA/MIX AGC has been off. SAGC has its
+    // own 20 ms loop and is not affected by this setting.
     bucket = nullptr;
     name(tr("AGC clock"));
     m_comboAgcClock = new QComboBox(box);
@@ -2185,7 +2185,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_comboAgcClock->addItem(tr("60 Hz (default)"));
     m_comboAgcClock->setCurrentIndex(qBound(0, m_settings.m_agcClock, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1));
     m_comboAgcClock->setFixedHeight(21);
-    m_comboAgcClock->setToolTip(tr("R820T internal LNA/MIX hardware AGC update clock (R1A[5:4], write-only): 1 kHz, 250 Hz or 60 Hz. Librtlsdr initialises this to 60 Hz for SDR/digital-TV mode; a faster clock may shorten the hardware AGC catch-up after it has been disabled. Affects only the built-in LNA AGC and MIX AGC loops, not SAGC or DAGC."));
+    m_comboAgcClock->setToolTip(tr("R820T internal LNA/MIX hardware AGC update clock (R26[5:4] with R16[2], write-only): 1 kHz (R16[2]=0, R26[5:4]=00), 250 Hz (111) or 60 Hz (110, librtlsdr default). A faster clock may shorten the hardware AGC catch-up after it has been disabled. Affects only the built-in LNA AGC and MIX AGC loops, not SAGC or DAGC."));
     {
         QWidget *clockRow = new QWidget(box);
         QHBoxLayout *clockLayout = new QHBoxLayout(clockRow);
@@ -2196,7 +2196,7 @@ void RTLSDRGui::setupRegisterPanel()
         m_rbAgcClock->setFont(QFont(QStringLiteral("Liberation Mono"), 8));
         m_rbAgcClock->setFixedWidth(48);
         m_rbAgcClock->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        m_rbAgcClock->setToolTip(tr("Selected internal AGC clock (R1A[5:4], write-only)."));
+        m_rbAgcClock->setToolTip(tr("Selected internal AGC clock (R26[5:4] with R16[2], write-only)."));
         clockLayout->addWidget(m_rbAgcClock, 0, Qt::AlignVCenter);
         clockLayout->addStretch(1);
         grid->addWidget(clockRow, row, 1, 1, 4);
