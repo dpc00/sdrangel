@@ -132,6 +132,23 @@ public:
     qint32 getAgcClock();
     void setAgcClock(qint32 agcClock);
 
+    qint32 getPdet1Enable();
+    void setPdet1Enable(qint32 pdet1Enable);
+    qint32 getPdet3Enable();
+    void setPdet3Enable(qint32 pdet3Enable);
+    qint32 getAgcClockEnable();
+    void setAgcClockEnable(qint32 agcClockEnable);
+    qint32 getPdet3Gain();
+    void setPdet3Gain(qint32 pdet3Gain);
+    qint32 getPdet1Gain();
+    void setPdet1Gain(qint32 pdet1Gain);
+    qint32 getPdet2Gain();
+    void setPdet2Gain(qint32 pdet2Gain);
+    qint32 getPdetClock();
+    void setPdetClock(qint32 pdetClock);
+    qint32 getFilterExtEnable();
+    void setFilterExtEnable(qint32 filterExtEnable);
+
     qint32 getRfFiltPwr();
     void setRfFiltPwr(qint32 rfFiltPwr);
     qint32 getRfFiltBypass();
@@ -276,6 +293,23 @@ private:
 
     qint32 agcClock;
     bool m_agcClock_isSet;
+
+    qint32 pdet1Enable;
+    bool m_pdet1Enable_isSet;
+    qint32 pdet3Enable;
+    bool m_pdet3Enable_isSet;
+    qint32 agcClockEnable;
+    bool m_agcClockEnable_isSet;
+    qint32 pdet3Gain;
+    bool m_pdet3Gain_isSet;
+    qint32 pdet1Gain;
+    bool m_pdet1Gain_isSet;
+    qint32 pdet2Gain;
+    bool m_pdet2Gain_isSet;
+    qint32 pdetClock;
+    bool m_pdetClock_isSet;
+    qint32 filterExtEnable;
+    bool m_filterExtEnable_isSet;
 
     qint32 rfFiltPwr;
     bool m_rfFiltPwr_isSet;

@@ -93,7 +93,9 @@ public:
     int reg03() const { return m_reg03.load(); }
     int reg04() const { return m_reg04.load(); }
     int reg05() const { return m_reg05.load(); }
+    int reg06() const { return m_reg06.load(); }
     int reg07() const { return m_reg07.load(); }
+    int reg0f() const { return m_reg0f.load(); }
     int reg0c() const { return m_reg0c.load(); }
     int reg0d() const { return m_reg0d.load(); }
     int reg0e() const { return m_reg0e.load(); }
@@ -122,6 +124,13 @@ public:
     int agcProbeState() const { return m_agcProbeState.load(); } // 0 idle, 1 running, 2 done, 3 failed
     int agcProbeLnaDbTenths() const { return m_agcProbeLnaDbTenths.load(); } // -99999 = unknown
     int agcProbeMixDbTenths() const { return m_agcProbeMixDbTenths.load(); }
+    // Live R3 (RF_INDICATOR) AGC gain readback, decoded by librtlsdr's
+    // rtlsdr_r82xx_decode_gain() (step indices and dB from the measured step tables).
+    // Index -1 / tenths -99999 means not available (stock library, no raw access, read failed).
+    int agcR3LnaIndex() const { return m_agcR3LnaIndex.load(); }
+    int agcR3MixIndex() const { return m_agcR3MixIndex.load(); }
+    int agcR3LnaDbTenths() const { return m_agcR3LnaDbTenths.load(); }
+    int agcR3MixDbTenths() const { return m_agcR3MixDbTenths.load(); }
 
 private:
 	QMutex m_startWaitMutex;
@@ -243,6 +252,7 @@ private:
     // lets SAGC settle, enables each hardware AGC in turn, and derives its actual gain from the
     // VAGC word change while SAGC holds the output level.
     QTimer m_agcProbeTimer;
+    QTimer m_swAgcReadbackTimer; //!< refreshes R03/R05/R07 while SAGC runs so hardware-owned gains stay live
     QElapsedTimer m_agcProbeClock;
     std::atomic<bool> m_agcProbeRequested{false};
     std::atomic<int> m_agcProbeState{0};
@@ -310,10 +320,16 @@ private:
     std::atomic<int> m_reg03{-1};
     std::atomic<int> m_reg04{-1};
     std::atomic<int> m_reg05{-1};
+    std::atomic<int> m_reg06{-1};
     std::atomic<int> m_reg07{-1};
     std::atomic<int> m_reg0c{-1};
     std::atomic<int> m_reg0d{-1};
     std::atomic<int> m_reg0e{-1};
+    std::atomic<int> m_reg0f{-1};
+    std::atomic<int> m_agcR3LnaIndex{-1};      //!< live AGC LNA gain index from R3 (rtlsdr_r82xx_decode_gain)
+    std::atomic<int> m_agcR3MixIndex{-1};      //!< live AGC mixer gain index from R3
+    std::atomic<int> m_agcR3LnaDbTenths{-99999};
+    std::atomic<int> m_agcR3MixDbTenths{-99999};
     std::atomic<int> m_ifBandwidthHz{-1}; //!< actual R820T IF filter bandwidth from R0A/R0B
     std::atomic<int> m_firSumHalf{-1};    //!< sum of the 16 half-taps read back from page 1 0x1c..0x2f
     std::atomic<int> m_firTaps[16];       //!< last readback of the 16 half-taps (or kInvalidTap)

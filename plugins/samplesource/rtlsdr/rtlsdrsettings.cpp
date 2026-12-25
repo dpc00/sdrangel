@@ -166,6 +166,19 @@ QList<QString> RTLSDRSettings::normalise()
 		m_agcClock = AGC_CLOCK_60HZ;
 		changed.append("agcClock");
 	}
+	{
+		const int old3 = m_pdet3Gain, old1 = m_pdet1Gain, old2 = m_pdet2Gain, oldClk = m_pdetClock;
+		const bool oldFilt = m_filterExt;
+		m_pdet3Gain = qBound(0, m_pdet3Gain, 15);
+		m_pdet1Gain = qBound(0, m_pdet1Gain, 7);
+		m_pdet2Gain = qBound(0, m_pdet2Gain, 7);
+		m_pdetClock = qBound(0, m_pdetClock, 63);
+		if (m_pdet3Gain != old3) changed.append("pdet3Gain");
+		if (m_pdet1Gain != old1) changed.append("pdet1Gain");
+		if (m_pdet2Gain != old2) changed.append("pdet2Gain");
+		if (m_pdetClock != oldClk) changed.append("pdetClock");
+		if (m_filterExt != oldFilt) changed.append("filterExtEnable");
+	}
 	if (m_gainDistribution < RTL_SDR_GAIN_DIST_AUTO || m_gainDistribution >= RTL_SDR_GAIN_DIST_COUNT)
 	{
 		m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
@@ -239,11 +252,19 @@ void RTLSDRSettings::resetToDefaults()
 	m_mixGainMode = false;  // 0 = manual mixer
 	m_vgaCode = 8;          // set by the driver's manual gain path (16.3 dB)
 	m_vgaMode = false;      // 0 = VGA_CODE drives the IF gain
-	m_lnaVthHigh = 6;       // R0D as the driver leaves it: 0x63
+	m_lnaVthHigh = 5;       // 0x53 after librtlsdr r82xx_sysfreq_sel sets lna_vth_l; its init array starts at 0x63
 	m_lnaVthLow = 3;
 	m_mixVthHigh = 7;       // R0E as the driver leaves it: 0x75
 	m_mixVthLow = 5;
 	m_agcClock = AGC_CLOCK_60HZ; // R16[2]=1 + R26[5:4]=10 as the driver leaves it (60 Hz)
+	m_pdet1Enable = true;   // R06[7]=0: PDET1 is on after librtlsdr init (R06=0x30/0x32)
+	m_pdet3Enable = false;  // R06[6]=0: PDET3 is off (use_predetect=0 in librtlsdr)
+	m_agcClockEnable = true; // R0F[1]=0: internal AGC clock is on after librtlsdr init (R0F=0x68)
+	m_pdet3Gain = 2;        // R1C[7:4] after librtlsdr r82xx_sysfreq_sel (mixer_top=0x24)
+	m_pdet1Gain = 3;        // R1D[5:3] after librtlsdr r82xx_sysfreq_sel (LNA TOP=3)
+	m_pdet2Gain = 5;        // R1D[2:0] after librtlsdr r82xx_sysfreq_sel (initial lna_top=0xe5 low bits)
+	m_pdetClock = 46;       // R1E[5:0] after librtlsdr r82xx_sysfreq_sel (ext_enable=0x60, discharge=14)
+	m_filterExt = true;     // R1E[6] after librtlsdr r82xx_sysfreq_sel (ext_enable=0x60)
 	m_rfFiltPwr = true;   // R25 as the driver leaves it: bit 7 set, signal path on
 	m_rfFiltBypass = false;  // set from the driver band table on tune: bypass >= 310 MHz, filter in circuit below
 	m_swAgc = false;
@@ -311,6 +332,14 @@ QByteArray RTLSDRSettings::serialize() const
     s.writeS32(49, m_firProfile);
     s.writeString(54, m_firTaps);
     s.writeS32(55, m_agcClock);
+    s.writeBool(59, m_pdet1Enable);
+    s.writeBool(60, m_pdet3Enable);
+    s.writeBool(61, m_agcClockEnable);
+    s.writeS32(62, m_pdet3Gain);
+    s.writeS32(63, m_pdet1Gain);
+    s.writeS32(64, m_pdet2Gain);
+    s.writeS32(65, m_pdetClock);
+    s.writeBool(66, m_filterExt);
     s.writeS32(56, m_gainDistribution);
     s.writeFloat(57, m_swAgcGainDb);
     s.writeString(58, m_swAgcCustom);
@@ -367,7 +396,7 @@ bool RTLSDRSettings::deserialize(const QByteArray& data)
         d.readBool(37, &m_mixGainMode, false);
         d.readS32(38, &m_vgaCode, 8);
         d.readBool(39, &m_vgaMode, false);
-        d.readS32(40, &m_lnaVthHigh, 6);
+        d.readS32(40, &m_lnaVthHigh, 5);
         d.readS32(41, &m_lnaVthLow, 3);
         d.readS32(42, &m_mixVthHigh, 7);
         d.readS32(43, &m_mixVthLow, 5);
@@ -404,6 +433,18 @@ bool RTLSDRSettings::deserialize(const QByteArray& data)
         if (m_agcClock < AGC_CLOCK_1KHZ || m_agcClock >= AGC_CLOCK_COUNT) {
             m_agcClock = AGC_CLOCK_60HZ;
         }
+        d.readBool(59, &m_pdet1Enable, true);
+        d.readBool(60, &m_pdet3Enable, false);
+        d.readBool(61, &m_agcClockEnable, true);
+        d.readS32(62, &m_pdet3Gain, 2);
+        d.readS32(63, &m_pdet1Gain, 3);
+        d.readS32(64, &m_pdet2Gain, 5);
+        d.readS32(65, &m_pdetClock, 46);
+        d.readBool(66, &m_filterExt, true);
+        m_pdet3Gain = qBound(0, m_pdet3Gain, 15);
+        m_pdet1Gain = qBound(0, m_pdet1Gain, 7);
+        m_pdet2Gain = qBound(0, m_pdet2Gain, 7);
+        m_pdetClock = qBound(0, m_pdetClock, 63);
         d.readS32(56, &m_gainDistribution, RTL_SDR_GAIN_DIST_AUTO);
         if (m_gainDistribution < RTL_SDR_GAIN_DIST_AUTO || m_gainDistribution >= RTL_SDR_GAIN_DIST_COUNT) {
             m_gainDistribution = RTL_SDR_GAIN_DIST_AUTO;
@@ -572,6 +613,30 @@ void RTLSDRSettings::applySettings(const QStringList& settingsKeys, const RTLSDR
             m_agcClock = AGC_CLOCK_60HZ;
         }
     }
+    if (settingsKeys.contains("pdet1Enable")) {
+        m_pdet1Enable = settings.m_pdet1Enable;
+    }
+    if (settingsKeys.contains("pdet3Enable")) {
+        m_pdet3Enable = settings.m_pdet3Enable;
+    }
+    if (settingsKeys.contains("agcClockEnable")) {
+        m_agcClockEnable = settings.m_agcClockEnable;
+    }
+    if (settingsKeys.contains("pdet3Gain")) {
+        m_pdet3Gain = qBound(0, settings.m_pdet3Gain, 15);
+    }
+    if (settingsKeys.contains("pdet1Gain")) {
+        m_pdet1Gain = qBound(0, settings.m_pdet1Gain, 7);
+    }
+    if (settingsKeys.contains("pdet2Gain")) {
+        m_pdet2Gain = qBound(0, settings.m_pdet2Gain, 7);
+    }
+    if (settingsKeys.contains("pdetClock")) {
+        m_pdetClock = qBound(0, settings.m_pdetClock, 63);
+    }
+    if (settingsKeys.contains("filterExtEnable")) {
+        m_filterExt = settings.m_filterExt;
+    }
     if (settingsKeys.contains("noModMode")) {
         m_noModMode = settings.m_noModMode;
     }
@@ -727,6 +792,30 @@ QString RTLSDRSettings::getDebugString(const QStringList& settingsKeys, bool for
     }
     if (settingsKeys.contains("agcClock") || force) {
         ostr << " m_agcClock: " << m_agcClock;
+    }
+    if (settingsKeys.contains("pdet1Enable") || force) {
+        ostr << " m_pdet1Enable: " << m_pdet1Enable;
+    }
+    if (settingsKeys.contains("pdet3Enable") || force) {
+        ostr << " m_pdet3Enable: " << m_pdet3Enable;
+    }
+    if (settingsKeys.contains("agcClockEnable") || force) {
+        ostr << " m_agcClockEnable: " << m_agcClockEnable;
+    }
+    if (settingsKeys.contains("pdet3Gain") || force) {
+        ostr << " m_pdet3Gain: " << m_pdet3Gain;
+    }
+    if (settingsKeys.contains("pdet1Gain") || force) {
+        ostr << " m_pdet1Gain: " << m_pdet1Gain;
+    }
+    if (settingsKeys.contains("pdet2Gain") || force) {
+        ostr << " m_pdet2Gain: " << m_pdet2Gain;
+    }
+    if (settingsKeys.contains("pdetClock") || force) {
+        ostr << " m_pdetClock: " << m_pdetClock;
+    }
+    if (settingsKeys.contains("filterExtEnable") || force) {
+        ostr << " m_filterExt: " << m_filterExt;
     }
     if (settingsKeys.contains("replayOffset") || force) {
         ostr << " m_replayOffset: " << m_replayOffset;

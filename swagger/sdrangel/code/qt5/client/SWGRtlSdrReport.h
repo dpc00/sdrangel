@@ -89,6 +89,9 @@ public:
     qint32 getReg05();
     void setReg05(qint32 reg05);
 
+    qint32 getReg06();
+    void setReg06(qint32 reg06);
+
     qint32 getReg07();
     void setReg07(qint32 reg07);
 
@@ -100,6 +103,18 @@ public:
 
     qint32 getReg0E();
     void setReg0E(qint32 reg0e);
+
+    qint32 getReg0F();
+    void setReg0F(qint32 reg0f);
+
+    qint32 getAgcLnaIndex();
+    void setAgcLnaIndex(qint32 agc_lna_index);
+    qint32 getAgcMixIndex();
+    void setAgcMixIndex(qint32 agc_mix_index);
+    qint32 getAgcLnaTenthsDb();
+    void setAgcLnaTenthsDb(qint32 agc_lna_tenths_db);
+    qint32 getAgcMixTenthsDb();
+    void setAgcMixTenthsDb(qint32 agc_mix_tenths_db);
 
     qint32 getAgcIfVal();
     void setAgcIfVal(qint32 agc_if_val);
@@ -170,6 +185,9 @@ private:
     qint32 reg05;
     bool m_reg05_isSet;
 
+    qint32 reg06;
+    bool m_reg06_isSet;
+
     qint32 reg07;
     bool m_reg07_isSet;
 
@@ -181,6 +199,18 @@ private:
 
     qint32 reg0e;
     bool m_reg0e_isSet;
+
+    qint32 reg0f;
+    bool m_reg0f_isSet;
+
+    qint32 agc_lna_index;
+    bool m_agc_lna_index_isSet;
+    qint32 agc_mix_index;
+    bool m_agc_mix_index_isSet;
+    qint32 agc_lna_tenths_db;
+    bool m_agc_lna_tenths_db_isSet;
+    qint32 agc_mix_tenths_db;
+    bool m_agc_mix_tenths_db_isSet;
 
     qint32 agc_if_val;
     bool m_agc_if_val_isSet;

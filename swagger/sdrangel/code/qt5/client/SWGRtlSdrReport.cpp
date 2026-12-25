@@ -58,6 +58,8 @@ SWGRtlSdrReport::SWGRtlSdrReport() {
     m_reg04_isSet = false;
     reg05 = 0;
     m_reg05_isSet = false;
+    reg06 = 0;
+    m_reg06_isSet = false;
     reg07 = 0;
     m_reg07_isSet = false;
     reg0c = 0;
@@ -66,6 +68,16 @@ SWGRtlSdrReport::SWGRtlSdrReport() {
     m_reg0d_isSet = false;
     reg0e = 0;
     m_reg0e_isSet = false;
+    reg0f = 0;
+    m_reg0f_isSet = false;
+    agc_lna_index = 0;
+    m_agc_lna_index_isSet = false;
+    agc_mix_index = 0;
+    m_agc_mix_index_isSet = false;
+    agc_lna_tenths_db = 0;
+    m_agc_lna_tenths_db_isSet = false;
+    agc_mix_tenths_db = 0;
+    m_agc_mix_tenths_db_isSet = false;
     agc_if_val = 0;
     m_agc_if_val_isSet = false;
     agc_rf_val = 0;
@@ -139,10 +151,16 @@ SWGRtlSdrReport::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&reg03, pJson["reg03"], "qint32", "");
     ::SWGSDRangel::setValue(&reg04, pJson["reg04"], "qint32", "");
     ::SWGSDRangel::setValue(&reg05, pJson["reg05"], "qint32", "");
+    ::SWGSDRangel::setValue(&reg06, pJson["reg06"], "qint32", "");
     ::SWGSDRangel::setValue(&reg07, pJson["reg07"], "qint32", "");
     ::SWGSDRangel::setValue(&reg0c, pJson["reg0C"], "qint32", "");
     ::SWGSDRangel::setValue(&reg0d, pJson["reg0D"], "qint32", "");
     ::SWGSDRangel::setValue(&reg0e, pJson["reg0E"], "qint32", "");
+    ::SWGSDRangel::setValue(&reg0f, pJson["reg0F"], "qint32", "");
+    ::SWGSDRangel::setValue(&agc_lna_index, pJson["agcLnaIndex"], "qint32", "");
+    ::SWGSDRangel::setValue(&agc_mix_index, pJson["agcMixIndex"], "qint32", "");
+    ::SWGSDRangel::setValue(&agc_lna_tenths_db, pJson["agcLnaTenthsDb"], "qint32", "");
+    ::SWGSDRangel::setValue(&agc_mix_tenths_db, pJson["agcMixTenthsDb"], "qint32", "");
     ::SWGSDRangel::setValue(&agc_if_val, pJson["agcIfVal"], "qint32", "");
     ::SWGSDRangel::setValue(&agc_rf_val, pJson["agcRfVal"], "qint32", "");
     ::SWGSDRangel::setValue(&aagc_lock, pJson["aagcLock"], "qint32", "");
@@ -214,6 +232,9 @@ SWGRtlSdrReport::asJsonObject() {
     if(m_reg05_isSet){
         obj->insert("reg05", QJsonValue(reg05));
     }
+    if(m_reg06_isSet){
+        obj->insert("reg06", QJsonValue(reg06));
+    }
     if(m_reg07_isSet){
         obj->insert("reg07", QJsonValue(reg07));
     }
@@ -225,6 +246,21 @@ SWGRtlSdrReport::asJsonObject() {
     }
     if(m_reg0e_isSet){
         obj->insert("reg0E", QJsonValue(reg0e));
+    }
+    if(m_reg0f_isSet){
+        obj->insert("reg0F", QJsonValue(reg0f));
+    }
+    if(m_agc_lna_index_isSet){
+        obj->insert("agcLnaIndex", QJsonValue(agc_lna_index));
+    }
+    if(m_agc_mix_index_isSet){
+        obj->insert("agcMixIndex", QJsonValue(agc_mix_index));
+    }
+    if(m_agc_lna_tenths_db_isSet){
+        obj->insert("agcLnaTenthsDb", QJsonValue(agc_lna_tenths_db));
+    }
+    if(m_agc_mix_tenths_db_isSet){
+        obj->insert("agcMixTenthsDb", QJsonValue(agc_mix_tenths_db));
     }
     if(m_agc_if_val_isSet){
         obj->insert("agcIfVal", QJsonValue(agc_if_val));
@@ -408,6 +444,16 @@ SWGRtlSdrReport::setReg05(qint32 reg05) {
 }
 
 qint32
+SWGRtlSdrReport::getReg06() {
+    return reg06;
+}
+void
+SWGRtlSdrReport::setReg06(qint32 reg06) {
+    this->reg06 = reg06;
+    this->m_reg06_isSet = true;
+}
+
+qint32
 SWGRtlSdrReport::getReg07() {
     return reg07;
 }
@@ -445,6 +491,56 @@ void
 SWGRtlSdrReport::setReg0E(qint32 reg0e) {
     this->reg0e = reg0e;
     this->m_reg0e_isSet = true;
+}
+
+qint32
+SWGRtlSdrReport::getReg0F() {
+    return reg0f;
+}
+void
+SWGRtlSdrReport::setReg0F(qint32 reg0f) {
+    this->reg0f = reg0f;
+    this->m_reg0f_isSet = true;
+}
+
+qint32
+SWGRtlSdrReport::getAgcLnaIndex() {
+    return agc_lna_index;
+}
+void
+SWGRtlSdrReport::setAgcLnaIndex(qint32 agc_lna_index) {
+    this->agc_lna_index = agc_lna_index;
+    this->m_agc_lna_index_isSet = true;
+}
+
+qint32
+SWGRtlSdrReport::getAgcMixIndex() {
+    return agc_mix_index;
+}
+void
+SWGRtlSdrReport::setAgcMixIndex(qint32 agc_mix_index) {
+    this->agc_mix_index = agc_mix_index;
+    this->m_agc_mix_index_isSet = true;
+}
+
+qint32
+SWGRtlSdrReport::getAgcLnaTenthsDb() {
+    return agc_lna_tenths_db;
+}
+void
+SWGRtlSdrReport::setAgcLnaTenthsDb(qint32 agc_lna_tenths_db) {
+    this->agc_lna_tenths_db = agc_lna_tenths_db;
+    this->m_agc_lna_tenths_db_isSet = true;
+}
+
+qint32
+SWGRtlSdrReport::getAgcMixTenthsDb() {
+    return agc_mix_tenths_db;
+}
+void
+SWGRtlSdrReport::setAgcMixTenthsDb(qint32 agc_mix_tenths_db) {
+    this->agc_mix_tenths_db = agc_mix_tenths_db;
+    this->m_agc_mix_tenths_db_isSet = true;
 }
 
 qint32
@@ -587,6 +683,9 @@ SWGRtlSdrReport::isSet(){
         if(m_reg05_isSet){
             isObjectUpdated = true; break;
         }
+        if(m_reg06_isSet){
+            isObjectUpdated = true; break;
+        }
         if(m_reg07_isSet){
             isObjectUpdated = true; break;
         }
@@ -597,6 +696,21 @@ SWGRtlSdrReport::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_reg0e_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_reg0f_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_agc_lna_index_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_agc_mix_index_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_agc_lna_tenths_db_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_agc_mix_tenths_db_isSet){
             isObjectUpdated = true; break;
         }
         if(m_agc_if_val_isSet){
