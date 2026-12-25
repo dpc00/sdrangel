@@ -2591,18 +2591,22 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     } else {
         const int hwLnaIdx = r03 >= 0 ? qBound(0, r03 & 0x0f, 15) : 0;
         const int hwMixIdx = r03 >= 0 ? qBound(0, (r03 >> 4) & 0x0f, 15) : 0;
-        // Hardware-owned stages keep their live R03 indices; allocate only the gain
-        // still owned by SAGC using the selected distribution plan instead of re-splitting
-        // the remainder equally by percentage. That old branch made toggling one hardware AGC
-        // checkbox massively rewrite the other manual stage even when the SAGC target had not
-        // changed.
-        const RtlSdrGainStep step = rtlSdrGainStepForDbLocked(
-                newGainDb, gainDist, lnaHwOwned, hwLnaIdx, mixHwOwned, hwMixIdx);
-        lna = lnaHwOwned ? hwLnaIdx : step.lna;
-        mix = mixHwOwned ? hwMixIdx : step.mix;
-        vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
-        intendedTotalDb = rtlsdrLnaGainDb(lna) + rtlsdrMixGainDb(mix)
-                        + r82xxIfAgcRawToGainDb(vgaWord);
+        const float hwLnaDb = lnaHwOwned ? rtlsdrLnaGainDb(hwLnaIdx) : 0.0f;
+        const float hwMixDb = mixHwOwned ? rtlsdrMixGainDb(hwMixIdx) : 0.0f;
+        const float hwDb = hwLnaDb + hwMixDb;
+        const float capLna = lnaHwOwned ? 0.0f : kRtlSdrLnaMaxDb;
+        const float capMix = mixHwOwned ? 0.0f : kRtlSdrMixMaxDb;
+        const float capVga = kRtlSdrVgaMaxDb;
+        const float totalCap = capLna + capMix + capVga;
+        const float remDb = qBound(0.0f, newGainDb - hwDb, totalCap);
+        const float pct = totalCap > 0.0f ? remDb / totalCap : 0.0f;
+        lna = lnaHwOwned ? hwLnaIdx : rtlSdrNearestLnaIndex(pct * capLna);
+        mix = mixHwOwned ? hwMixIdx : rtlSdrNearestMixIndex(pct * capMix);
+        const float ownLnaDb = lnaHwOwned ? 0.0f : rtlsdrLnaGainDb(lna);
+        const float ownMixDb = mixHwOwned ? 0.0f : rtlsdrMixGainDb(mix);
+        const float vgaDb = qBound(0.0f, remDb - ownLnaDb - ownMixDb, kRtlSdrVgaMaxDb);
+        vgaWord = r82xxClampIfAgcRaw(r82xxGainDbToIfAgcRaw(vgaDb));
+        intendedTotalDb = hwDb + ownLnaDb + ownMixDb + r82xxIfAgcRawToGainDb(vgaWord);
     }
     m_swAgcGainDb.store(intendedTotalDb);
 
