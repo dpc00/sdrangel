@@ -213,6 +213,7 @@ RTLSDRThread::RTLSDRThread(rtlsdr_dev_t* dev, SampleSinkFifo* sampleFifo, Replay
     m_centerTimer.moveToThread(m_controlThread);
     m_adsbAgcTimer.moveToThread(m_controlThread);
     m_agcProbeTimer.moveToThread(m_controlThread);
+    m_swAgcReadbackTimer.moveToThread(m_controlThread);
     m_controlThread->start();
 
     connect(&m_inputMessageQueue, &MessageQueue::messageEnqueued, m_controlContext, [this]() { handleInputMessages(); });
@@ -222,6 +223,11 @@ RTLSDRThread::RTLSDRThread(rtlsdr_dev_t* dev, SampleSinkFifo* sampleFifo, Replay
     connect(&m_adsbAgcTimer, &QTimer::timeout, m_controlContext, [this]() { adsbAgcTick(); });
     m_agcProbeTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_agcProbeTimer, &QTimer::timeout, m_controlContext, [this]() { agcProbeTick(); });
+    connect(&m_swAgcReadbackTimer, &QTimer::timeout, m_controlContext, [this]() {
+        if (m_swAgcActive.load() && !m_stopping.load() && !controlFaulted()) {
+            readChipRegisters();
+        }
+    });
 
     // Initial settings already include USB register writes; run them in the control thread.
     QMetaObject::invokeMethod(m_controlContext, [this, settings]() {
@@ -350,6 +356,7 @@ void RTLSDRThread::shutdownControl()
         m_centerTimer.stop();
         m_adsbAgcTimer.stop();
         m_agcProbeTimer.stop();
+        m_swAgcReadbackTimer.stop();
         m_adsbAgcRunning = false;
     };
     if (m_controlThread->isRunning()) {
@@ -672,6 +679,17 @@ typedef int (*R82xxWriteRegMaskedFn)(rtlsdr_dev_t *, uint8_t, uint8_t, uint8_t);
 typedef int (*Rtl2832ReadRegFn)(rtlsdr_dev_t *, uint8_t, uint16_t, uint8_t *);
 typedef int (*Rtl2832WriteRegFn)(rtlsdr_dev_t *, uint8_t, uint16_t, uint8_t);
 
+// Layout matches rtlsdr_r82xx_gain_t / r82xx_agc_gain_t in the librtlsdr fork.
+struct R82xxAgcGain
+{
+    uint8_t lna_index;
+    uint8_t mixer_index;
+    int lna_gain_tenths_db;
+    int mixer_gain_tenths_db;
+    int total_gain_tenths_db;
+};
+typedef int (*R82xxDecodeGainFn)(uint8_t, R82xxAgcGain *);
+
 struct R82xxRawApi
 {
     R82xxReadBlockFn    readBlock;
@@ -679,19 +697,22 @@ struct R82xxRawApi
     R82xxWriteRegMaskedFn writeRegMasked;
     Rtl2832ReadRegFn    rtl2832Read;
     Rtl2832WriteRegFn   rtl2832Write;
+    R82xxDecodeGainFn   decodeGain;
 
     R82xxRawApi()
         : readBlock(nullptr),
           writeRegForced(nullptr),
           writeRegMasked(nullptr),
           rtl2832Read(nullptr),
-          rtl2832Write(nullptr)
+          rtl2832Write(nullptr),
+          decodeGain(nullptr)
     {
         readBlock      = (R82xxReadBlockFn) resolve("rtlsdr_r82xx_read_block");
         writeRegForced = (R82xxWriteRegForcedFn) resolve("rtlsdr_r82xx_write_reg_forced");
         writeRegMasked = (R82xxWriteRegMaskedFn) resolve("rtlsdr_r82xx_write_reg");
         rtl2832Read    = (Rtl2832ReadRegFn) resolve("rtlsdr_rtl2832_read_reg");
         rtl2832Write   = (Rtl2832WriteRegFn) resolve("rtlsdr_rtl2832_write_reg");
+        decodeGain     = (R82xxDecodeGainFn) resolve("rtlsdr_r82xx_decode_gain");
     }
 
     bool available() const
@@ -1996,10 +2017,30 @@ void RTLSDRThread::readChipRegisters()
     m_reg03.store(block[0x03]);
     m_reg04.store(block[0x04]);
     m_reg05.store(block[0x05]);
+    m_reg06.store(block[0x06]);
     m_reg07.store(block[0x07]);
     m_reg0c.store(block[0x0c]);
     m_reg0d.store(block[0x0d]);
     m_reg0e.store(block[0x0e]);
+    m_reg0f.store(block[0x0f]);
+
+    // R03 (RF_INDICATOR) carries the step indices the internal hardware AGC has selected:
+    // R3[3:0] = LNA index, R3[7:4] = mixer index. Decode them through librtlsdr's
+    // rtlsdr_r82xx_decode_gain() (measured step tables -> tenths of dB) so the panel shows the
+    // real AGC gain. Only meaningful while the internal AGC clock is on and a stage is in auto.
+    R82xxDecodeGainFn decodeGain = r82xxRawApi().decodeGain;
+    R82xxAgcGain agcGain;
+    if (decodeGain && decodeGain(block[0x03], &agcGain) == 0) {
+        m_agcR3LnaIndex.store(agcGain.lna_index);
+        m_agcR3MixIndex.store(agcGain.mixer_index);
+        m_agcR3LnaDbTenths.store(agcGain.lna_gain_tenths_db);
+        m_agcR3MixDbTenths.store(agcGain.mixer_gain_tenths_db);
+    } else {
+        m_agcR3LnaIndex.store(-1);
+        m_agcR3MixIndex.store(-1);
+        m_agcR3LnaDbTenths.store(-99999);
+        m_agcR3MixDbTenths.store(-99999);
+    }
 
     // R26 (0x1A) holds RF mux/bypass bits 7:6, AGC clock bits 5:4, PLL autotune bits 3:2 and
     // RFFILT band bits 1:0, but R820T read mode always streams from register 0 and the
@@ -2356,14 +2397,22 @@ bool RTLSDRThread::swAgcStart()
     }
 
     int lnaCur = qBound(0, m_reg05.load() >= 0 ? (m_reg05.load() & 0x0f) : (m_settings.m_lnaGain & 0x0f), 15);
-    int mixCur = qBound(0, m_reg07.load() >= 0 ? (m_reg07.load() & 0x0f) : (m_settings.m_mixGain & 0x0f), 14);
+    int mixCur = qBound(0, m_reg07.load() >= 0 ? (m_reg07.load() & 0x0f) : (m_settings.m_mixGain & 0x0f), 15);
+    bool lnaAutoMode = false;
+    bool mixAutoMode = false;
+    int r3LnaIdx = -1;
+    int r3MixIdx = -1;
     // Read the chip's live indices rather than relying on caches that may predate the stage
     // writes earlier in the same applySettings() (initial device start with SAGC already on).
     {
         uint8_t block[16];
         if (r82xxReadBlock(m_dev, block)) {
             lnaCur = qBound(0, block[0x05] & 0x0f, 15);
-            mixCur = qBound(0, block[0x07] & 0x0f, 14);
+            mixCur = qBound(0, block[0x07] & 0x0f, 15);
+            lnaAutoMode = (block[0x05] & 0x10) == 0;
+            mixAutoMode = (block[0x07] & 0x10) != 0;
+            r3LnaIdx = block[0x03] & 0x0f;
+            r3MixIdx = (block[0x03] >> 4) & 0x0f;
         }
     }
     int wordCur = m_pinWordActual.load();
@@ -2371,14 +2420,20 @@ bool RTLSDRThread::swAgcStart()
         wordCur = r82xxClampIfAgcRaw(m_swAgcValue.load());
     }
     // Start exactly at the current hardware stages so enabling SAGC (any profile) does not
-    // jump the gain. The loop then moves from the existing manual gain toward its target.
+    // jump the gain. For a stage in hardware Auto the low nibble of R05/R07 is the stale
+    // manual field, not the gain the chip is using: take the live R03 index instead so the
+    // SAGC intended-gain seed is truthful.
     int startLna = lnaCur;
     int startMix = mixCur;
+    if (lnaAutoMode && r3LnaIdx >= 0) startLna = qBound(0, r3LnaIdx, kRtlSdrGainMaxLnaIndex);
+    if (mixAutoMode && r3MixIdx >= 0) startMix = qBound(0, r3MixIdx, 15);
     int startWord = wordCur;
 
     // On reopen/reload resume from the saved floating overall gain, not from the raw
-    // VAGC word. The loop then continues to track/refine from there.
-    if (m_swAgcStartGainDb >= 0.0f) {
+    // VAGC word. The loop then continues to track/refine from there. Do not resume a saved
+    // total when a hardware AGC owns LNA/MIX: the saved total assumed SAGC controlled them and
+    // would seed the intended-gain output with a phantom value; start from the live R03 stages.
+    if (m_swAgcStartGainDb >= 0.0f && !lnaAutoMode && !mixAutoMode) {
         const int gainDist = rtlSdrEffectiveGainDist(m_gainDistribution.load(),
             swAgcProfileIsClipGuard(m_swAgcProfile.load()));
         const RtlSdrGainStep step = rtlSdrGainStepForDb(
@@ -2386,8 +2441,8 @@ bool RTLSDRThread::swAgcStart()
         startLna = step.lna;
         startMix = step.mix;
         startWord = r82xxClampIfAgcRaw(step.vgaWord);
-        m_swAgcStartGainDb = -1.0f;
     }
+    m_swAgcStartGainDb = -1.0f;
 
     // Apply the starting stages (unless a hardware AGC owns LNA or MIX), then connect the
     // R820T VAGC pin (R0C[4]=1).
@@ -2419,12 +2474,14 @@ bool RTLSDRThread::swAgcStart()
     m_rawControlErrors.store(0);
     m_swAgcActive.store(true);
     readChipRegisters();
+    m_swAgcReadbackTimer.start(250);
     return true;
 }
 
 void RTLSDRThread::swAgcStop(bool /*vgaMode*/)
 {
     m_swAgcActive.store(false);
+    m_swAgcReadbackTimer.stop();
     m_centerTimer.stop();
     m_swAgcDriven.store(-99999);
     // Do not release the VGA pin or IF_AGC_MAN: when Software AGC is switched off, the
@@ -2508,11 +2565,50 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     }
 
     const int gainDist = rtlSdrEffectiveGainDist(m_gainDistribution.load(), clipGuardLoop);
-    const RtlSdrGainStep step = rtlSdrGainStepForDb(newGainDb, gainDist);
-    const int lna = step.lna;
-    const int mix = step.mix;
-    int vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
-    m_swAgcGainDb.store(newGainDb);
+    int lna = 0;
+    int mix = 0;
+    int vgaWord = 0;
+    float intendedTotalDb = newGainDb;
+
+    // Stages in hardware Auto are owned by the chip AGC, not by SAGC (swAgcApplyStages skips
+    // them). Their actual gain comes from the live R03 indices (kept fresh by the readback
+    // timer); SAGC's intended total must include those real gains and allocate only the
+    // remainder to the stages it actually controls. Without this the Output gain intent ignored
+    // the hardware-owned LNA/MIX and was a phantom total unrelated to the stage readbacks.
+    const int r05 = m_reg05.load();
+    const int r07 = m_reg07.load();
+    const int r03 = m_reg03.load();
+    const bool lnaHwOwned = (r05 >= 0) && ((r05 & 0x10) == 0);
+    const bool mixHwOwned = (r07 >= 0) && ((r07 & 0x10) != 0);
+
+    if (!lnaHwOwned && !mixHwOwned) {
+        const RtlSdrGainStep step = rtlSdrGainStepForDb(newGainDb, gainDist);
+        lna = step.lna;
+        mix = step.mix;
+        vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
+        intendedTotalDb = rtlsdrLnaGainDb(lna) + rtlsdrMixGainDb(mix)
+                        + r82xxIfAgcRawToGainDb(vgaWord);
+    } else {
+        const int hwLnaIdx = r03 >= 0 ? qBound(0, r03 & 0x0f, 15) : 0;
+        const int hwMixIdx = r03 >= 0 ? qBound(0, (r03 >> 4) & 0x0f, 15) : 0;
+        const float hwLnaDb = lnaHwOwned ? rtlsdrLnaGainDb(hwLnaIdx) : 0.0f;
+        const float hwMixDb = mixHwOwned ? rtlsdrMixGainDb(hwMixIdx) : 0.0f;
+        const float hwDb = hwLnaDb + hwMixDb;
+        const float capLna = lnaHwOwned ? 0.0f : kRtlSdrLnaMaxDb;
+        const float capMix = mixHwOwned ? 0.0f : kRtlSdrMixMaxDb;
+        const float capVga = kRtlSdrVgaMaxDb;
+        const float totalCap = capLna + capMix + capVga;
+        const float remDb = qBound(0.0f, newGainDb - hwDb, totalCap);
+        const float pct = totalCap > 0.0f ? remDb / totalCap : 0.0f;
+        lna = lnaHwOwned ? hwLnaIdx : rtlSdrNearestLnaIndex(pct * capLna);
+        mix = mixHwOwned ? hwMixIdx : rtlSdrNearestMixIndex(pct * capMix);
+        const float ownLnaDb = lnaHwOwned ? 0.0f : rtlsdrLnaGainDb(lna);
+        const float ownMixDb = mixHwOwned ? 0.0f : rtlsdrMixGainDb(mix);
+        const float vgaDb = qBound(0.0f, remDb - ownLnaDb - ownMixDb, kRtlSdrVgaMaxDb);
+        vgaWord = r82xxClampIfAgcRaw(r82xxGainDbToIfAgcRaw(vgaDb));
+        intendedTotalDb = hwDb + ownLnaDb + ownMixDb + r82xxIfAgcRawToGainDb(vgaWord);
+    }
+    m_swAgcGainDb.store(intendedTotalDb);
 
     m_swAgcLnaTarget.store(lna);
     m_swAgcMixTarget.store(mix);
@@ -3514,6 +3610,44 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
             chipTouched = true;
         } else {
             qWarning("RTLSDRThread::applySettings: R26 RF bypass write failed");
+        }
+    }
+    // R820T2 power detectors and internal AGC clock enable (R06 and R0F are in the readable
+    // block and are read back). R06[7] PWD_PDET1: 0 on, 1 off. R06[6] PWD_PDET3: 1 on,
+    // 0 off (R820T2 register table). R0F (R15)[1] CLK_AGC_ENB: 0 internal AGC clock on,
+    // 1 off. Masked writes preserve the other R06/R0F bits set by librtlsdr.
+    if (rawOk && (settingsKeys.contains("pdet1Enable") || settingsKeys.contains("pdet3Enable")
+            || settingsKeys.contains("agcClockEnable") || force || tunerReinitialized))
+    {
+        const uint8_t r06 = (uint8_t) ((settings.m_pdet1Enable ? 0x00 : 0x80)
+                | (settings.m_pdet3Enable ? 0x40 : 0x00));
+        const uint8_t r0f = settings.m_agcClockEnable ? 0x00 : 0x02;
+        if (r82xxWriteMasked(m_dev, 0x06, r06, 0xc0)
+                && r82xxWriteMasked(m_dev, 0x0f, r0f, 0x02)) {
+            chipTouched = true;
+        } else {
+            qWarning("RTLSDRThread::applySettings: R82xx power detector / AGC clock enable write failed");
+        }
+    }
+    // R820T2 power detector gains and timing (R1C..R1E) are write-only above the readable
+    // R00..R0F block. Write each field with its reserved bits preserved through the driver
+    // shadow: R1C[7:4] PDET3_GAIN, R1D[5:3] PDET1_GAIN, R1D[2:0] PDET2_GAIN,
+    // R1E[6] FILTER_EXT, R1E[5:0] PDET_CLK.
+    if (rawOk && (settingsKeys.contains("pdet3Gain") || settingsKeys.contains("pdet1Gain")
+            || settingsKeys.contains("pdet2Gain") || settingsKeys.contains("pdetClock")
+            || settingsKeys.contains("filterExtEnable") || force || tunerReinitialized))
+    {
+        const uint8_t r1c = (uint8_t) ((qBound(0, settings.m_pdet3Gain, 15) & 0x0f) << 4);
+        const uint8_t r1d = (uint8_t) (((qBound(0, settings.m_pdet1Gain, 7) & 0x07) << 3)
+                | (qBound(0, settings.m_pdet2Gain, 7) & 0x07));
+        const uint8_t r1e = (uint8_t) ((settings.m_filterExt ? 0x40 : 0x00)
+                | (qBound(0, settings.m_pdetClock, 63) & 0x3f));
+        if (r82xxWriteMasked(m_dev, 0x1c, r1c, 0xf0)
+                && r82xxWriteMasked(m_dev, 0x1d, r1d, 0x3f)
+                && r82xxWriteMasked(m_dev, 0x1e, r1e, 0x7f)) {
+            chipTouched = true;
+        } else {
+            qWarning("RTLSDRThread::applySettings: R82xx PDET gain/timing write failed");
         }
     }
 

@@ -88,6 +88,22 @@ SWGRtlSdrSettings::SWGRtlSdrSettings() {
     m_lnaVthHigh_isSet = false;
     agcClock = 0;
     m_agcClock_isSet = false;
+    pdet1Enable = 0;
+    m_pdet1Enable_isSet = false;
+    pdet3Enable = 0;
+    m_pdet3Enable_isSet = false;
+    agcClockEnable = 0;
+    m_agcClockEnable_isSet = false;
+    pdet3Gain = 0;
+    m_pdet3Gain_isSet = false;
+    pdet1Gain = 0;
+    m_pdet1Gain_isSet = false;
+    pdet2Gain = 0;
+    m_pdet2Gain_isSet = false;
+    pdetClock = 0;
+    m_pdetClock_isSet = false;
+    filterExtEnable = 0;
+    m_filterExtEnable_isSet = false;
     rfFiltPwr = 0;
     m_rfFiltPwr_isSet = false;
     rfFiltBypass = 0;
@@ -190,6 +206,22 @@ SWGRtlSdrSettings::init() {
     m_lnaVthHigh_isSet = false;
     agcClock = 0;
     m_agcClock_isSet = false;
+    pdet1Enable = 0;
+    m_pdet1Enable_isSet = false;
+    pdet3Enable = 0;
+    m_pdet3Enable_isSet = false;
+    agcClockEnable = 0;
+    m_agcClockEnable_isSet = false;
+    pdet3Gain = 0;
+    m_pdet3Gain_isSet = false;
+    pdet1Gain = 0;
+    m_pdet1Gain_isSet = false;
+    pdet2Gain = 0;
+    m_pdet2Gain_isSet = false;
+    pdetClock = 0;
+    m_pdetClock_isSet = false;
+    filterExtEnable = 0;
+    m_filterExtEnable_isSet = false;
     rfFiltPwr = 0;
     m_rfFiltPwr_isSet = false;
     rfFiltBypass = 0;
@@ -323,6 +355,14 @@ SWGRtlSdrSettings::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&lnaVthLow, pJson["lnaVthLow"], "qint32", "");
     ::SWGSDRangel::setValue(&lnaVthHigh, pJson["lnaVthHigh"], "qint32", "");
     ::SWGSDRangel::setValue(&agcClock, pJson["agcClock"], "qint32", "");
+    ::SWGSDRangel::setValue(&pdet1Enable, pJson["pdet1Enable"], "qint32", "");
+    ::SWGSDRangel::setValue(&pdet3Enable, pJson["pdet3Enable"], "qint32", "");
+    ::SWGSDRangel::setValue(&agcClockEnable, pJson["agcClockEnable"], "qint32", "");
+    ::SWGSDRangel::setValue(&pdet3Gain, pJson["pdet3Gain"], "qint32", "");
+    ::SWGSDRangel::setValue(&pdet1Gain, pJson["pdet1Gain"], "qint32", "");
+    ::SWGSDRangel::setValue(&pdet2Gain, pJson["pdet2Gain"], "qint32", "");
+    ::SWGSDRangel::setValue(&pdetClock, pJson["pdetClock"], "qint32", "");
+    ::SWGSDRangel::setValue(&filterExtEnable, pJson["filterExtEnable"], "qint32", "");
     ::SWGSDRangel::setValue(&rfFiltPwr, pJson["rfFiltPwr"], "qint32", "");
     ::SWGSDRangel::setValue(&rfFiltBypass, pJson["rfFiltBypass"], "qint32", "");
     ::SWGSDRangel::setValue(&swAgc, pJson["swAgc"], "qint32", "");
@@ -450,6 +490,30 @@ SWGRtlSdrSettings::asJsonObject() {
     }
     if(m_agcClock_isSet){
         obj->insert("agcClock", QJsonValue(agcClock));
+    }
+    if(m_pdet1Enable_isSet){
+        obj->insert("pdet1Enable", QJsonValue(pdet1Enable));
+    }
+    if(m_pdet3Enable_isSet){
+        obj->insert("pdet3Enable", QJsonValue(pdet3Enable));
+    }
+    if(m_agcClockEnable_isSet){
+        obj->insert("agcClockEnable", QJsonValue(agcClockEnable));
+    }
+    if(m_pdet3Gain_isSet){
+        obj->insert("pdet3Gain", QJsonValue(pdet3Gain));
+    }
+    if(m_pdet1Gain_isSet){
+        obj->insert("pdet1Gain", QJsonValue(pdet1Gain));
+    }
+    if(m_pdet2Gain_isSet){
+        obj->insert("pdet2Gain", QJsonValue(pdet2Gain));
+    }
+    if(m_pdetClock_isSet){
+        obj->insert("pdetClock", QJsonValue(pdetClock));
+    }
+    if(m_filterExtEnable_isSet){
+        obj->insert("filterExtEnable", QJsonValue(filterExtEnable));
     }
     if(m_rfFiltPwr_isSet){
         obj->insert("rfFiltPwr", QJsonValue(rfFiltPwr));
@@ -807,6 +871,46 @@ SWGRtlSdrSettings::setAgcClock(qint32 agcClock) {
 }
 
 qint32
+SWGRtlSdrSettings::getPdet1Enable() { return pdet1Enable; }
+void
+SWGRtlSdrSettings::setPdet1Enable(qint32 v) { this->pdet1Enable = v; this->m_pdet1Enable_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getPdet3Enable() { return pdet3Enable; }
+void
+SWGRtlSdrSettings::setPdet3Enable(qint32 v) { this->pdet3Enable = v; this->m_pdet3Enable_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getAgcClockEnable() { return agcClockEnable; }
+void
+SWGRtlSdrSettings::setAgcClockEnable(qint32 v) { this->agcClockEnable = v; this->m_agcClockEnable_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getPdet3Gain() { return pdet3Gain; }
+void
+SWGRtlSdrSettings::setPdet3Gain(qint32 v) { this->pdet3Gain = v; this->m_pdet3Gain_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getPdet1Gain() { return pdet1Gain; }
+void
+SWGRtlSdrSettings::setPdet1Gain(qint32 v) { this->pdet1Gain = v; this->m_pdet1Gain_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getPdet2Gain() { return pdet2Gain; }
+void
+SWGRtlSdrSettings::setPdet2Gain(qint32 v) { this->pdet2Gain = v; this->m_pdet2Gain_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getPdetClock() { return pdetClock; }
+void
+SWGRtlSdrSettings::setPdetClock(qint32 v) { this->pdetClock = v; this->m_pdetClock_isSet = true; }
+
+qint32
+SWGRtlSdrSettings::getFilterExtEnable() { return filterExtEnable; }
+void
+SWGRtlSdrSettings::setFilterExtEnable(qint32 v) { this->filterExtEnable = v; this->m_filterExtEnable_isSet = true; }
+
+qint32
 SWGRtlSdrSettings::getRfFiltPwr() {
     return rfFiltPwr;
 }
@@ -1069,6 +1173,30 @@ SWGRtlSdrSettings::isSet(){
             isObjectUpdated = true; break;
         }
         if(m_agcClock_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_pdet1Enable_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_pdet3Enable_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_agcClockEnable_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_pdet3Gain_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_pdet1Gain_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_pdet2Gain_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_pdetClock_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_filterExtEnable_isSet){
             isObjectUpdated = true; break;
         }
         if(m_rfFiltPwr_isSet){

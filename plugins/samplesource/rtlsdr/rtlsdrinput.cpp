@@ -1119,6 +1119,14 @@ static void rtlsdrEnforceStockFallback(
     RTLSDR_STOCK_REVERT(m_vgaMode, "vgaMode")
     RTLSDR_STOCK_REVERT(m_rtlAgc, "rtlAgc")
     RTLSDR_STOCK_REVERT(m_agcClock, "agcClock")
+    RTLSDR_STOCK_REVERT(m_pdet1Enable, "pdet1Enable")
+    RTLSDR_STOCK_REVERT(m_pdet3Enable, "pdet3Enable")
+    RTLSDR_STOCK_REVERT(m_agcClockEnable, "agcClockEnable")
+    RTLSDR_STOCK_REVERT(m_pdet3Gain, "pdet3Gain")
+    RTLSDR_STOCK_REVERT(m_pdet1Gain, "pdet1Gain")
+    RTLSDR_STOCK_REVERT(m_pdet2Gain, "pdet2Gain")
+    RTLSDR_STOCK_REVERT(m_pdetClock, "pdetClock")
+    RTLSDR_STOCK_REVERT(m_filterExt, "filterExtEnable")
     RTLSDR_STOCK_REVERT(m_lnaVthHigh, "lnaVthHigh")
     RTLSDR_STOCK_REVERT(m_lnaVthLow, "lnaVthLow")
     RTLSDR_STOCK_REVERT(m_mixVthHigh, "mixVthHigh")
@@ -1367,6 +1375,30 @@ void RTLSDRInput::webapiUpdateDeviceSettings(
     if (deviceSettingsKeys.contains("agcClock")) {
         settings.m_agcClock = response.getRtlSdrSettings()->getAgcClock();
     }
+    if (deviceSettingsKeys.contains("pdet1Enable")) {
+        settings.m_pdet1Enable = response.getRtlSdrSettings()->getPdet1Enable() != 0;
+    }
+    if (deviceSettingsKeys.contains("pdet3Enable")) {
+        settings.m_pdet3Enable = response.getRtlSdrSettings()->getPdet3Enable() != 0;
+    }
+    if (deviceSettingsKeys.contains("agcClockEnable")) {
+        settings.m_agcClockEnable = response.getRtlSdrSettings()->getAgcClockEnable() != 0;
+    }
+    if (deviceSettingsKeys.contains("pdet3Gain")) {
+        settings.m_pdet3Gain = response.getRtlSdrSettings()->getPdet3Gain();
+    }
+    if (deviceSettingsKeys.contains("pdet1Gain")) {
+        settings.m_pdet1Gain = response.getRtlSdrSettings()->getPdet1Gain();
+    }
+    if (deviceSettingsKeys.contains("pdet2Gain")) {
+        settings.m_pdet2Gain = response.getRtlSdrSettings()->getPdet2Gain();
+    }
+    if (deviceSettingsKeys.contains("pdetClock")) {
+        settings.m_pdetClock = response.getRtlSdrSettings()->getPdetClock();
+    }
+    if (deviceSettingsKeys.contains("filterExtEnable")) {
+        settings.m_filterExt = response.getRtlSdrSettings()->getFilterExtEnable() != 0;
+    }
     if (deviceSettingsKeys.contains("rfFiltPwr")) {
         settings.m_rfFiltPwr = response.getRtlSdrSettings()->getRfFiltPwr() != 0;
     }
@@ -1479,6 +1511,14 @@ void RTLSDRInput::webapiFormatDeviceSettings(
     response.getRtlSdrSettings()->setMixVthHigh(settings.m_mixVthHigh);
     response.getRtlSdrSettings()->setMixVthLow(settings.m_mixVthLow);
     response.getRtlSdrSettings()->setAgcClock(settings.m_agcClock);
+    response.getRtlSdrSettings()->setPdet1Enable(settings.m_pdet1Enable ? 1 : 0);
+    response.getRtlSdrSettings()->setPdet3Enable(settings.m_pdet3Enable ? 1 : 0);
+    response.getRtlSdrSettings()->setAgcClockEnable(settings.m_agcClockEnable ? 1 : 0);
+    response.getRtlSdrSettings()->setPdet3Gain(settings.m_pdet3Gain);
+    response.getRtlSdrSettings()->setPdet1Gain(settings.m_pdet1Gain);
+    response.getRtlSdrSettings()->setPdet2Gain(settings.m_pdet2Gain);
+    response.getRtlSdrSettings()->setPdetClock(settings.m_pdetClock);
+    response.getRtlSdrSettings()->setFilterExtEnable(settings.m_filterExt ? 1 : 0);
     response.getRtlSdrSettings()->setRfFiltPwr(settings.m_rfFiltPwr ? 1 : 0);
     response.getRtlSdrSettings()->setRfFiltBypass(settings.m_rfFiltBypass ? 1 : 0);
     const bool rawOk = rawRegisterAccess;
@@ -1586,10 +1626,16 @@ void RTLSDRInput::webapiFormatDeviceReport(SWGSDRangel::SWGDeviceReport& respons
     response.getRtlSdrReport()->setReg03(getReg03());
     response.getRtlSdrReport()->setReg04(getReg04());
     response.getRtlSdrReport()->setReg05(getReg05());
+    response.getRtlSdrReport()->setReg06(getReg06());
     response.getRtlSdrReport()->setReg07(getReg07());
     response.getRtlSdrReport()->setReg0C(getReg0c());
     response.getRtlSdrReport()->setReg0D(getReg0d());
     response.getRtlSdrReport()->setReg0E(getReg0e());
+    response.getRtlSdrReport()->setReg0F(getReg0f());
+    response.getRtlSdrReport()->setAgcLnaIndex(getAgcR3LnaIndex());
+    response.getRtlSdrReport()->setAgcMixIndex(getAgcR3MixIndex());
+    response.getRtlSdrReport()->setAgcLnaTenthsDb(getAgcR3LnaDbTenths());
+    response.getRtlSdrReport()->setAgcMixTenthsDb(getAgcR3MixDbTenths());
     response.getRtlSdrReport()->setAgcIfVal(getRtlAgcIfVal());
     response.getRtlSdrReport()->setAgcRfVal(getRtlAgcRfVal());
     response.getRtlSdrReport()->setAagcLock(getRtlAgcLock());
@@ -1674,6 +1720,30 @@ void RTLSDRInput::webapiReverseSendSettings(const QList<QString>& deviceSettings
     }
     if (deviceSettingsKeys.contains("agcClock") || force) {
         swgRtlSdrSettings->setAgcClock(settings.m_agcClock);
+    }
+    if (deviceSettingsKeys.contains("pdet1Enable") || force) {
+        swgRtlSdrSettings->setPdet1Enable(settings.m_pdet1Enable ? 1 : 0);
+    }
+    if (deviceSettingsKeys.contains("pdet3Enable") || force) {
+        swgRtlSdrSettings->setPdet3Enable(settings.m_pdet3Enable ? 1 : 0);
+    }
+    if (deviceSettingsKeys.contains("agcClockEnable") || force) {
+        swgRtlSdrSettings->setAgcClockEnable(settings.m_agcClockEnable ? 1 : 0);
+    }
+    if (deviceSettingsKeys.contains("pdet3Gain") || force) {
+        swgRtlSdrSettings->setPdet3Gain(settings.m_pdet3Gain);
+    }
+    if (deviceSettingsKeys.contains("pdet1Gain") || force) {
+        swgRtlSdrSettings->setPdet1Gain(settings.m_pdet1Gain);
+    }
+    if (deviceSettingsKeys.contains("pdet2Gain") || force) {
+        swgRtlSdrSettings->setPdet2Gain(settings.m_pdet2Gain);
+    }
+    if (deviceSettingsKeys.contains("pdetClock") || force) {
+        swgRtlSdrSettings->setPdetClock(settings.m_pdetClock);
+    }
+    if (deviceSettingsKeys.contains("filterExtEnable") || force) {
+        swgRtlSdrSettings->setFilterExtEnable(settings.m_filterExt ? 1 : 0);
     }
     if (deviceSettingsKeys.contains("swAgc") || force) {
         swgRtlSdrSettings->setSwAgc(settings.m_swAgc ? 1 : 0);
@@ -1811,10 +1881,12 @@ int RTLSDRInput::getReg02() const { return m_rtlSDRThread ? m_rtlSDRThread->reg0
 int RTLSDRInput::getReg03() const { return m_rtlSDRThread ? m_rtlSDRThread->reg03() : -1; }
 int RTLSDRInput::getReg04() const { return m_rtlSDRThread ? m_rtlSDRThread->reg04() : -1; }
 int RTLSDRInput::getReg05() const { return m_rtlSDRThread ? m_rtlSDRThread->reg05() : -1; }
+int RTLSDRInput::getReg06() const { return m_rtlSDRThread ? m_rtlSDRThread->reg06() : -1; }
 int RTLSDRInput::getReg07() const { return m_rtlSDRThread ? m_rtlSDRThread->reg07() : -1; }
 int RTLSDRInput::getReg0c() const { return m_rtlSDRThread ? m_rtlSDRThread->reg0c() : -1; }
 int RTLSDRInput::getReg0d() const { return m_rtlSDRThread ? m_rtlSDRThread->reg0d() : -1; }
 int RTLSDRInput::getReg0e() const { return m_rtlSDRThread ? m_rtlSDRThread->reg0e() : -1; }
+int RTLSDRInput::getReg0f() const { return m_rtlSDRThread ? m_rtlSDRThread->reg0f() : -1; }
 int RTLSDRInput::getRtlAgcField(int index) const { return m_rtlSDRThread ? m_rtlSDRThread->rtlAgcField(index) : -1; }
 int RTLSDRInput::getRtlAgcIfVal() const { return m_rtlSDRThread ? m_rtlSDRThread->rtlAgcIfVal() : -1; }
 int RTLSDRInput::getSwAgcDriven() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcDriven() : -99999; }
@@ -1828,6 +1900,10 @@ void RTLSDRInput::requestAgcGainProbe() { if (m_rtlSDRThread) m_rtlSDRThread->re
 int RTLSDRInput::getAgcProbeState() const { return m_rtlSDRThread ? m_rtlSDRThread->agcProbeState() : 0; }
 int RTLSDRInput::getAgcProbeLnaDbTenths() const { return m_rtlSDRThread ? m_rtlSDRThread->agcProbeLnaDbTenths() : -99999; }
 int RTLSDRInput::getAgcProbeMixDbTenths() const { return m_rtlSDRThread ? m_rtlSDRThread->agcProbeMixDbTenths() : -99999; }
+int RTLSDRInput::getAgcR3LnaIndex() const { return m_rtlSDRThread ? m_rtlSDRThread->agcR3LnaIndex() : -1; }
+int RTLSDRInput::getAgcR3MixIndex() const { return m_rtlSDRThread ? m_rtlSDRThread->agcR3MixIndex() : -1; }
+int RTLSDRInput::getAgcR3LnaDbTenths() const { return m_rtlSDRThread ? m_rtlSDRThread->agcR3LnaDbTenths() : -99999; }
+int RTLSDRInput::getAgcR3MixDbTenths() const { return m_rtlSDRThread ? m_rtlSDRThread->agcR3MixDbTenths() : -99999; }
 int RTLSDRInput::getRtlAgcRfVal() const { return m_rtlSDRThread ? m_rtlSDRThread->rtlAgcRfVal() : -1; }
 int RTLSDRInput::getRtlAgcLock() const { return m_rtlSDRThread ? m_rtlSDRThread->aagcLock() : -1; }
 int RTLSDRInput::getRtlAgcDagcVal() const { return m_rtlSDRThread ? m_rtlSDRThread->dagcVal() : -1; }

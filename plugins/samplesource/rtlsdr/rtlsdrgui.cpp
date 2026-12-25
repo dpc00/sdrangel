@@ -1214,7 +1214,6 @@ void RTLSDRGui::displayGains()
             const int driven = m_sampleSource->getSwAgcDriven();
             if (driven >= kR82xxIfAgcRawMin) vgaWord = driven;
         }
-        const int pos = rtlSdrAgcLadderPosForStages(lna, mix, vgaWord);
         float lnaDb = s_lnaGainDb(qBound(0, lna, 15));
         float mixDb = s_mixGainDb(qBound(0, mix, 15));
         bool approx = false;
@@ -1223,16 +1222,35 @@ void RTLSDRGui::displayGains()
             const int r07 = m_sampleSource->getReg07();
             const bool lnaAgc = (r05 >= 0) && ((r05 & 0x10) == 0);
             const bool mixAgc = (r07 >= 0) && ((r07 & 0x10) != 0);
+            // Prefer the live hardware AGC indices decoded from R3 (RF_INDICATOR) by
+            // librtlsdr; fall back to the software AGC-gain probe when R3 is unavailable.
+            const int r3Lna = m_sampleSource->getAgcR3LnaIndex();
+            const int r3Mix = m_sampleSource->getAgcR3MixIndex();
+            const int r3LnaTenths = m_sampleSource->getAgcR3LnaDbTenths();
+            const int r3MixTenths = m_sampleSource->getAgcR3MixDbTenths();
+            const int r3Raw = m_sampleSource->getReg03();
             const int pLna = m_sampleSource->getAgcProbeLnaDbTenths();
             const int pMix = m_sampleSource->getAgcProbeMixDbTenths();
             if (lnaAgc) {
-                if (pLna > -90000) lnaDb = pLna / 10.0f; else approx = true;
+                if (r3Raw >= 0 && r3Lna >= 0 && r3LnaTenths > -90000) {
+                    lnaDb = r3LnaTenths / 10.0f;
+                    lna = qBound(0, r3Lna, 15);
+                }
+                else if (pLna > -90000) lnaDb = pLna / 10.0f; else approx = true;
             }
             if (mixAgc) {
-                if (pMix > -90000) mixDb = pMix / 10.0f; else approx = true;
+                if (r3Raw >= 0 && r3Mix >= 0 && r3MixTenths > -90000) {
+                    mixDb = r3MixTenths / 10.0f;
+                    mix = qBound(0, r3Mix, 15);
+                }
+                else if (pMix > -90000) mixDb = pMix / 10.0f; else approx = true;
             }
         }
         const float totalDb = lnaDb + mixDb + r82xxIfAgcRawToGainDb(vgaWord);
+        // Slider position from the same dB total shown in gainText, so the slider, gain text and
+        // the dialog's stage readback agree (also when hardware AGC owns LNA/MIX).
+        const int pos = qBound(0, (int) std::lround(totalDb / kRtlSdrAgcLadderStepDb),
+                               (int) kRtlSdrAgcLadderSize - 1);
         const QSignalBlocker b(ui->gain);
         ui->gainText->setText(tr("%1%2 dB").arg(approx ? QStringLiteral("~") : QString())
                                           .arg(totalDb, 0, 'f', 2));
@@ -2076,6 +2094,8 @@ void RTLSDRGui::setupRegisterPanel()
             m_cSwAgc, m_comboSwAgcProfile, m_swAgcEditButton, m_comboGainDistribution,
             m_dLnaGain, m_cLnaMode, m_dMixGain, m_cMixMode, m_dVgaCode,
             m_sLnaVthHigh, m_sLnaVthLow, m_sMixVthHigh, m_sMixVthLow,
+            m_sPdet3Gain, m_sPdet1Gain, m_sPdet2Gain, m_sPdetClock,
+            m_cPdet1, m_cPdet3, m_cAgcClkEnb, m_cFilterExt,
             m_firCombo, m_firEditButton, m_comboAgcClock, m_cRfFilt
         };
         for (QWidget *w : rawWidgets) {
@@ -2190,7 +2210,7 @@ void RTLSDRGui::setupAdvancedDialog()
     sagcForm->addRow(tr("Target"), targetRow);
 
     m_rbSwAgc = new QLabel(QStringLiteral("--"), sagcBox);
-    m_rbSwAgc->setToolTip(tr("SAGC output gain."));
+    m_rbSwAgc->setToolTip(tr("SAGC intended total gain: the loop's floating-point reference output on the 0-100% gain ladder (100% = 99.6 dB). Not the measured stage total; compare with Gain stages > Total gain to see whether the loop's intent is being delivered."));
     sagcForm->addRow(tr("Output gain"), m_rbSwAgc);
     pageLayout->addWidget(sagcBox);
 
@@ -2386,17 +2406,17 @@ void RTLSDRGui::setupAdvancedDialog()
     // ---- R820T registers ----
     QGroupBox *regBox = new QGroupBox(tr("R820T registers"), page);
     QFormLayout *regForm = new QFormLayout(regBox);
-    m_cRfFilt = new ButtonSwitch(regBox);
-    m_cRfFilt->setText(tr("Bypass"));
-    m_cRfFilt->setFixedHeight(21);
-    m_cRfFilt->setChecked(m_settings.m_rfFiltBypass);
-    m_cRfFilt->setToolTip(tr("RF tracking filter bypass (R26[6])."));
-    connect(m_cRfFilt, &ButtonSwitch::toggled, this, [this](bool checked) {
-        m_settings.m_rfFiltBypass = checked;
-        m_settingsKeys.append("rfFiltBypass");
-        sendSettings();
-    });
-    regForm->addRow(tr("RF filter bypass"), m_cRfFilt);
+
+    auto sectionLabel = [&](const QString &text) {
+        QLabel *l = new QLabel(text, regBox);
+        QFont f = l->font();
+        f.setBold(true);
+        l->setFont(f);
+        return l;
+    };
+
+    // ---- LNA AGC: PDET1 (wideband) and PDET2 (narrowband) ----
+    regForm->addRow(sectionLabel(tr("LNA AGC: PDET1 wideband / PDET2 narrowband")));
 
     auto thresholdRow = [&](QSlider **hiSlider, int hiVal, QLabel **hiRb,
                             QSlider **loSlider, int loVal, QLabel **loRb, QWidget *parent) {
@@ -2428,12 +2448,14 @@ void RTLSDRGui::setupAdvancedDialog()
         hl->addWidget(makeRb(hiRb, hiVal));
         return rowWidget;
     };
-    regForm->addRow(tr("LNA thresholds"), thresholdRow(
+    QWidget *lnaThresholdRow = thresholdRow(
             &m_sLnaVthHigh, m_settings.m_lnaVthHigh, &m_rbLnaVth,
-            &m_sLnaVthLow, m_settings.m_lnaVthLow, &m_rbLnaVthLow, regBox));
-    regForm->addRow(tr("MIX thresholds"), thresholdRow(
+            &m_sLnaVthLow, m_settings.m_lnaVthLow, &m_rbLnaVthLow, regBox);
+    QWidget *mixThresholdRow = thresholdRow(
             &m_sMixVthHigh, m_settings.m_mixVthHigh, &m_rbMixVth,
-            &m_sMixVthLow, m_settings.m_mixVthLow, &m_rbMixVthLow, regBox));
+            &m_sMixVthLow, m_settings.m_mixVthLow, &m_rbMixVthLow, regBox);
+    regForm->addRow(tr("LNA thresholds"), lnaThresholdRow);
+
     connect(m_sLnaVthHigh, &QSlider::valueChanged, this, [this](int v) {
         int hi = v;
         int lo = m_settings.m_lnaVthLow;
@@ -2478,11 +2500,119 @@ void RTLSDRGui::setupAdvancedDialog()
         m_settingsKeys.append("mixVthHigh"); m_settingsKeys.append("mixVthLow");
         sendSettings(200);
     });
-    m_sLnaVthHigh->setToolTip(tr("LNA AGC detector threshold, high nibble (register 0D)."));
-    m_sLnaVthLow->setToolTip(tr("LNA AGC detector threshold, low nibble (register 0D)."));
-    m_sMixVthHigh->setToolTip(tr("Mixer AGC detector threshold, high nibble (register 0E)."));
-    m_sMixVthLow->setToolTip(tr("Mixer AGC detector threshold, low nibble (register 0E)."));
+    m_sLnaVthHigh->setToolTip(tr("LNA AGC threshold high, R0D[7:4] (0..15). LNA gain steps down above it. Default 6."));
+    m_sLnaVthLow->setToolTip(tr("LNA AGC threshold low, R0D[3:0]. LNA gain steps up below it. Default 3. Must be < hi."));
+    m_sMixVthHigh->setToolTip(tr("Mixer AGC threshold high, R0E[7:4] (0..15). Mixer gain steps down above it. Default 7."));
+    m_sMixVthLow->setToolTip(tr("Mixer AGC threshold low, R0E[3:0]. Mixer gain steps up below it. Default 5. Must be < hi."));
 
+    auto makeEnableButton = [&](ButtonSwitch **btn, bool on, const QString &text, const QString &tip) {
+        *btn = new ButtonSwitch(regBox);
+        (*btn)->setText(text);
+        (*btn)->setFixedHeight(21);
+        (*btn)->setChecked(on);
+        (*btn)->setToolTip(tip);
+        return *btn;
+    };
+    ButtonSwitch *pdet1Btn = makeEnableButton(
+            &m_cPdet1, m_settings.m_pdet1Enable, tr("On"),
+            tr("Power detector 1 (wideband LNA) enable: R06[7] PWD_PDET1 (0 = on, 1 = off). Default: on. "
+               "Gates the LNA AGC loop; the PDET2 gain effect also requires this to be on."));
+    connect(m_cPdet1, &ButtonSwitch::toggled, this, [this](bool on) {
+        m_settings.m_pdet1Enable = on;
+        m_regEditHold.restart();
+        m_settingsKeys.append("pdet1Enable");
+        sendSettings();
+    });
+    regForm->addRow(tr("PDET1 enable (LNA)"), pdet1Btn);
+
+    auto pdetSliderRow = [&](QSlider **sl, int maxVal, int val, QLabel **rb, QWidget *parent) {
+        QWidget *w = new QWidget(parent);
+        QHBoxLayout *hl = new QHBoxLayout(w);
+        hl->setContentsMargins(0, 0, 0, 0);
+        hl->setSpacing(4);
+        *sl = new QSlider(Qt::Horizontal, w);
+        (*sl)->setRange(0, maxVal);
+        (*sl)->setValue(val);
+        (*sl)->setMinimumWidth(80);
+        (*sl)->setSingleStep(1);
+        (*sl)->setPageStep(1);
+        hl->addWidget(*sl, 1);
+        *rb = new QLabel(QString::number(val), w);
+        (*rb)->setFixedWidth(22);
+        (*rb)->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        hl->addWidget(*rb);
+        return w;
+    };
+    QWidget *pdet1GainRow = pdetSliderRow(
+            &m_sPdet1Gain, 7, qBound(0, m_settings.m_pdet1Gain, 7), &m_rbPdet1Gain, regBox);
+    regForm->addRow(tr("PDET1 gain (LNA)"), pdet1GainRow);
+
+    // R820T2 register description: R06[7] = PWD_PDET1 and R06[6] = PWD_PDET3 are the only
+    // power-detector enable bits; there is no PWD_PDET2 bit. Bench test on this R820T2:
+    // PDET2_GAIN (R1D[2:0]) only shifts the LNA AGC operating point while PDET1 is enabled
+    // (R06[7]=0); with PDET1 off the LNA rails to 15 regardless of PDET2_GAIN or LNA_VTH.
+    // FlightAware's R860T libpg2sdr calls R06[6] PWD_PDET2; that is the same physical bit
+    // Rafael's R820T2/R860 documents call PWD_PDET3 (1 = on).
+    QLabel *pdet2EnableNote = new QLabel(tr("via PDET1 (R06[7]) - no separate PDET2 bit"), regBox);
+    pdet2EnableNote->setToolTip(tr(
+        "R820T2 defines no PWD_PDET2 enable bit; PDET2_GAIN (R1D[2:0]) affects the LNA AGC only while "
+        "PDET1 is enabled (R06[7]=0). Bench: with PDET1 off the LNA rails to 15 regardless of PDET2 gain "
+        "or LNA_VTH. The bit called PWD_PDET2 in FlightAware's R860T code is R06[6], the PDET3 / narrowband "
+        "detector enable below."));
+    regForm->addRow(tr("PDET2 enable"), pdet2EnableNote);
+    QWidget *pdet2GainRow = pdetSliderRow(
+            &m_sPdet2Gain, 7, qBound(0, m_settings.m_pdet2Gain, 7), &m_rbPdet2Gain, regBox);
+    regForm->addRow(tr("PDET2 gain (LNA narrow)"), pdet2GainRow);
+
+    // ---- Mixer AGC: PDET3 ----
+    regForm->addRow(sectionLabel(tr("Mixer AGC: PDET3 / narrowband detector (R06[6])")));
+    regForm->addRow(tr("MIX thresholds"), mixThresholdRow);
+    ButtonSwitch *pdet3Btn = makeEnableButton(
+            &m_cPdet3, m_settings.m_pdet3Enable, tr("On"),
+            tr("Power detector 3 enable: R06[6] PWD_PDET3 (1 = on, 0 = off). Default: off. "
+               "Called PWD_PDET2 in FlightAware's R860T code; on R820T2 this is the narrowband/mixer "
+               "detector enable, not a separate gate for PDET2_GAIN. Enabling alone is not enough: "
+               "the PDET3 TOP (take-off point) control must also be set high enough for the detector output "
+               "to cross the MIX thresholds, and/or MIX thresholds lowered."));
+    connect(m_cPdet3, &ButtonSwitch::toggled, this, [this](bool on) {
+        m_settings.m_pdet3Enable = on;
+        m_regEditHold.restart();
+        m_settingsKeys.append("pdet3Enable");
+        sendSettings();
+    });
+    regForm->addRow(tr("PDET3 enable (narrowband/mixer)"), pdet3Btn);
+    QWidget *pdet3GainRow = pdetSliderRow(
+            &m_sPdet3Gain, 15, qBound(0, m_settings.m_pdet3Gain, 15), &m_rbPdet3Gain, regBox);
+    regForm->addRow(tr("PDET3 gain (mixer)"), pdet3GainRow);
+
+    m_sPdet3Gain->setToolTip(tr("PDET3_GAIN, R1C[7:4] (0..15) — manufacturer description: Power detector 3 TOP "
+        "(take-off point) control, 0: highest .. 15: lowest. It selects the detector take-off/tap (pick-off) point; it is "
+        "not an amplifier gain and not a hysteresis control. Default 2 (librtlsdr init) is usually not enough to "
+        "make the mixer move at MIX thresholds 3/2; raising it (8-15) lowers the take-off point and can engage "
+        "mixer AGC action. Bench 94.7 MHz both auto, LNA 9: 0-10 kept mixer 15; 12-15 gave mixer 11. Observed "
+        "behaviour, not a datasheet guarantee."));
+    m_sPdet1Gain->setToolTip(tr("PDET1_GAIN, R1D[5:3] (0..7) — manufacturer description: Power detector 1 TOP "
+        "(take-off point) control, 0: highest .. 7: lowest. Take-off/tap/pick-off control, not an amplifier gain. "
+        "Default 3. Lower values unpeg the LNA AGC on strong signals (bench 94.7 MHz: value 1 with PDET2 2 settles "
+        "around LNA 9-12 instead of 15)."));
+    m_sPdet2Gain->setToolTip(tr("PDET2_GAIN, R1D[2:0] (0..7) — manufacturer description: Power detector 2 TOP "
+        "(take-off point) control, 0: lowest .. 7: highest. Take-off/tap/pick-off control, not an amplifier gain. "
+        "Default 5. No independent enable bit in R820T2; bench: its effect needs PDET1 enabled and shifts the LNA "
+        "AGC operating point only slightly and non-monotonically."));
+    auto connectPdetSlider = [this](QSlider *sl, int RTLSDRSettings::*member, const char *key) {
+        connect(sl, &QSlider::valueChanged, this, [this, member, key](int v) {
+            m_settings.*member = v;
+            m_regEditHold.restart();
+            m_settingsKeys.append(key);
+            sendSettings(200);
+        });
+    };
+    connectPdetSlider(m_sPdet3Gain, &RTLSDRSettings::m_pdet3Gain, "pdet3Gain");
+    connectPdetSlider(m_sPdet1Gain, &RTLSDRSettings::m_pdet1Gain, "pdet1Gain");
+    connectPdetSlider(m_sPdet2Gain, &RTLSDRSettings::m_pdet2Gain, "pdet2Gain");
+
+    // ---- Shared AGC clock, detector timing and filter ----
+    regForm->addRow(sectionLabel(tr("Shared AGC clock and filter")));
     QWidget *clockRow = new QWidget(regBox);
     QHBoxLayout *clockLayout = new QHBoxLayout(clockRow);
     clockLayout->setContentsMargins(0, 0, 0, 0);
@@ -2492,7 +2622,7 @@ void RTLSDRGui::setupAdvancedDialog()
     m_comboAgcClock->addItem(tr("250 Hz"));
     m_comboAgcClock->addItem(tr("60 Hz (default)"));
     m_comboAgcClock->setCurrentIndex(qBound(0, m_settings.m_agcClock, (int) RTLSDRSettings::AGC_CLOCK_COUNT - 1));
-    m_comboAgcClock->setToolTip(tr("Internal LNA/MIX hardware AGC clock."));
+    m_comboAgcClock->setToolTip(tr("Internal AGC update rate (R16[2] + R26[5:4]). Default 60 Hz."));
     clockLayout->addWidget(m_comboAgcClock);
     m_rbAgcClock = new QLabel(QStringLiteral("--"), clockRow);
     m_rbAgcClock->setFixedWidth(48);
@@ -2506,6 +2636,57 @@ void RTLSDRGui::setupAdvancedDialog()
         m_settingsKeys.append("agcClock");
         sendSettings();
     });
+    ButtonSwitch *agcClkBtn = makeEnableButton(
+            &m_cAgcClkEnb, m_settings.m_agcClockEnable, tr("On"),
+            tr("AGC clock enable: R0F[1] CLK_AGC_ENB (0 = on, 1 = off). Default: on. Off freezes the AGC."));
+    connect(m_cAgcClkEnb, &ButtonSwitch::toggled, this, [this](bool on) {
+        m_settings.m_agcClockEnable = on;
+        m_regEditHold.restart();
+        m_settingsKeys.append("agcClockEnable");
+        sendSettings();
+    });
+    regForm->addRow(tr("AGC clock enable"), agcClkBtn);
+    QWidget *pdetClockRow = pdetSliderRow(
+            &m_sPdetClock, 63, qBound(0, m_settings.m_pdetClock, 63), &m_rbPdetClock, regBox);
+    regForm->addRow(tr("PDET clock"), pdetClockRow);
+    connectPdetSlider(m_sPdetClock, &RTLSDRSettings::m_pdetClock, "pdetClock");
+    m_sPdetClock->setToolTip(tr("PDET_CLK, R1E[5:0] (0..63): power-detector timing / LNA discharge current. Default 46."));
+    ButtonSwitch *filterExtBtn = makeEnableButton(
+            &m_cFilterExt, m_settings.m_filterExt, tr("On"),
+            tr("FILTER_EXT, R1E[6]: channel filter extension under weak signal. Default: on."));
+    connect(m_cFilterExt, &ButtonSwitch::toggled, this, [this](bool on) {
+        m_settings.m_filterExt = on;
+        m_regEditHold.restart();
+        m_settingsKeys.append("filterExtEnable");
+        sendSettings();
+    });
+    regForm->addRow(tr("Filter ext"), filterExtBtn);
+
+    m_cRfFilt = new ButtonSwitch(regBox);
+    m_cRfFilt->setText(tr("Bypass"));
+    m_cRfFilt->setFixedHeight(21);
+    m_cRfFilt->setChecked(m_settings.m_rfFiltBypass);
+    m_cRfFilt->setToolTip(tr("RF tracking filter bypass (R26[6]). Follows the driver band default on tune; checked = bypass."));
+    connect(m_cRfFilt, &ButtonSwitch::toggled, this, [this](bool checked) {
+        m_settings.m_rfFiltBypass = checked;
+        m_settingsKeys.append("rfFiltBypass");
+        sendSettings();
+    });
+    regForm->addRow(tr("RF filter bypass"), m_cRfFilt);
+
+    // ---- Readback ----
+    regForm->addRow(sectionLabel(tr("Readback")));
+    m_rbPdetBits = new QLabel(QStringLiteral("PDET readback: --"), regBox);
+    m_rbPdetBits->setWordWrap(true);
+    m_rbPdetBits->setToolTip(tr("Live readback of the power-detector enable bits and the AGC clock enable."));
+    regForm->addRow(tr("PDET readback"), m_rbPdetBits);
+    // Live hardware AGC gain decoded from R03 (RF_INDICATOR) by librtlsdr's
+    // rtlsdr_r82xx_decode_gain(): LNA index R3[3:0], mixer index R3[7:4], dB from the
+    // measured step tables. Valid while the internal AGC is running.
+    m_rbAgcReadback = new QLabel(QStringLiteral("AGC readback: --"), regBox);
+    m_rbAgcReadback->setWordWrap(true);
+    m_rbAgcReadback->setToolTip(tr("Live AGC gain readback from R03 (RF_INDICATOR): bits 3:0 = LNA step index, bits 7:4 = mixer step index; dB from the measured step tables. Shown for stages in Auto."));
+    regForm->addRow(tr("AGC gain readback"), m_rbAgcReadback);
     pageLayout->addWidget(regBox);
 
     // ---- Levels ----
@@ -2615,6 +2796,66 @@ void RTLSDRGui::applyShowControls()
 }
 
 
+// Actual total gain of the three stages as currently applied on the chip: live hardware-AGC
+// indices from R03 for stages in Auto, register indices for manual stages, and the VGA pin word
+// or code actually in effect. Single source for the SAGC "Output gain" readout and the Gain
+// stages "Total gain" row so the two can never disagree.
+float RTLSDRGui::currentTotalGainDb(bool *approx) const
+{
+    if (!m_sampleSource) {
+        if (approx) *approx = true;
+        return 0.0f;
+    }
+    const int r05 = m_sampleSource->getReg05();
+    const int r07 = m_sampleSource->getReg07();
+    const int r0c = m_sampleSource->getReg0c();
+    const int r3 = m_sampleSource->getReg03();
+    const bool lnaAgc = (r05 >= 0) && ((r05 & 0x10) == 0);
+    const bool mixAgc = (r07 >= 0) && ((r07 & 0x10) != 0);
+    const int lnaIdx = r05 >= 0 ? (r05 & 0x0f) : (m_settings.m_lnaGain & 0x0f);
+    const int mixIdx = r07 >= 0 ? (r07 & 0x0f) : (m_settings.m_mixGain & 0x0f);
+    float lnaDb = s_lnaGainDb(qBound(0, lnaIdx, 15));
+    float mixDb = s_mixGainDb(qBound(0, mixIdx, 15));
+    bool approximate = false;
+    const int r3Lna = m_sampleSource->getAgcR3LnaIndex();
+    const int r3Mix = m_sampleSource->getAgcR3MixIndex();
+    const int r3LnaTenths = m_sampleSource->getAgcR3LnaDbTenths();
+    const int r3MixTenths = m_sampleSource->getAgcR3MixDbTenths();
+    if (lnaAgc) {
+        if (r3 >= 0 && r3Lna >= 0 && r3LnaTenths > -90000) lnaDb = r3LnaTenths / 10.0f;
+        else approximate = true;
+    }
+    if (mixAgc) {
+        if (r3 >= 0 && r3Mix >= 0 && r3MixTenths > -90000) mixDb = r3MixTenths / 10.0f;
+        else approximate = true;
+    }
+    const bool vgaPin = (r0c >= 0) && ((r0c & 0x10) != 0);
+    float vgaDb = 0.0f;
+    if (!vgaPin) {
+        const int vgaCodeIdx = qBound(0, r0c >= 0 ? (r0c & 0x0f) : (m_settings.m_vgaCode & 0x0f), 15);
+        vgaDb = s_vgaGainDb[vgaCodeIdx];
+    } else {
+        int word = pinWordFromSettings(m_settings.m_rtlAgc);
+        const int hiIdx = rtlAgcFieldIndex("if_agc_man_hi");
+        const int loIdx = rtlAgcFieldIndex("if_agc_man_lo");
+        if (hiIdx >= 0 && loIdx >= 0) {
+            const int hi = m_sampleSource->getRtlAgcField(hiIdx);
+            const int lo = m_sampleSource->getRtlAgcField(loIdx);
+            if (hi >= 0 && lo >= 0) {
+                word = ((hi & 0x3f) << 8) | (lo & 0xff);
+                if (word & 0x2000) word -= 0x4000;
+            }
+        }
+        if (m_settings.m_swAgc) {
+            const int driven = m_sampleSource->getSwAgcDriven();
+            if (driven >= kR82xxIfAgcRawMin) word = driven;
+        }
+        vgaDb = r82xxIfAgcRawToGainDb(word);
+    }
+    if (approx) *approx = approximate;
+    return lnaDb + mixDb + vgaDb;
+}
+
 // SAGC: the device thread measures sample RMS and clipping and produces a floating-point
 // reference gain output in dB. While active it follows the stage-ordered ladder (LNA first,
 // then MIX, then VGA), so normal AGC/backoff moves above 49.6 dB reference act in the
@@ -2629,8 +2870,10 @@ void RTLSDRGui::updateSwAgcReadback()
         m_rbSwAgc->setText(QStringLiteral("--"));
         return;
     }
-    // SAGC output is always shown, engaged or not, so it can be compared with the actual
-    // VGA stage gain driven.
+    // "Output gain" is the SAGC loop's intended total gain: its floating-point reference output
+    // on the 0-100% gain ladder (100% = 99.6 dB). This is the loop's intent, not the delivered
+    // stage total (that is the Gain stages "Total gain" row); a mismatch between the two is the
+    // diagnostic that SAGC's intent is not being delivered (e.g. hardware AGC owns a stage).
     {
         const float outputDb = m_sampleSource->getSwAgcOutputDb();
         m_rbSwAgc->setText(outputDb >= 0.0f
@@ -2663,10 +2906,22 @@ void RTLSDRGui::updateSwAgcReadback()
 void RTLSDRGui::updateRegisterReadback()
 {
     const int r05 = m_sampleSource->getReg05();
+    const int r06 = m_sampleSource->getReg06();
     const int r07 = m_sampleSource->getReg07();
     const int r0c = m_sampleSource->getReg0c();
     const int r0d = m_sampleSource->getReg0d();
     const int r0e = m_sampleSource->getReg0e();
+    const int r0f = m_sampleSource->getReg0f();
+    // Live hardware AGC gain decoded from R3 (RF_INDICATOR) by librtlsdr's
+    // rtlsdr_r82xx_decode_gain(): R3[3:0] = LNA step index, R3[7:4] = mixer step index,
+    // dB from the measured step tables. Preferred over the old probe estimate.
+    const int r3 = m_sampleSource->getReg03();
+    const int r3LnaIdx = m_sampleSource->getAgcR3LnaIndex();
+    const int r3MixIdx = m_sampleSource->getAgcR3MixIndex();
+    const int r3LnaTenths = m_sampleSource->getAgcR3LnaDbTenths();
+    const int r3MixTenths = m_sampleSource->getAgcR3MixDbTenths();
+    const bool r3LnaValid = (r3 >= 0) && (r3LnaIdx >= 0) && (r3LnaTenths > -90000);
+    const bool r3MixValid = (r3 >= 0) && (r3MixIdx >= 0) && (r3MixTenths > -90000);
 
     // While the user is moving a control, and briefly after, the readback must not adopt chip
     // values into the controls: the chip can still hold an intermediate value from a message
@@ -2765,6 +3020,95 @@ void RTLSDRGui::updateRegisterReadback()
         const QSignalBlocker b1(m_cRfFilt);
         m_cRfFilt->setChecked(m_settings.m_rfFiltBypass);
     }
+    // R06[7:6] PDET1/PDET3 enable and R0F/R15[1] CLK_AGC_ENB are readable in R00..R0F:
+    // adopt the live chip bits when they change on their own, and show them in the readback.
+    if (r06 >= 0)
+    {
+        const bool pdet1On = (r06 & 0x80) == 0;
+        const bool pdet3On = (r06 & 0x40) != 0;
+        if (followChip && r06 != m_lastR06)
+        {
+            if (m_cPdet1) { const QSignalBlocker b(m_cPdet1); m_cPdet1->setChecked(pdet1On); }
+            if (m_cPdet3) { const QSignalBlocker b(m_cPdet3); m_cPdet3->setChecked(pdet3On); }
+            m_settings.m_pdet1Enable = pdet1On;
+            m_settings.m_pdet3Enable = pdet3On;
+        }
+        if (followChip) m_lastR06 = r06;
+    }
+    if (r0f >= 0)
+    {
+        const bool clkOn = (r0f & 0x02) == 0;
+        if (followChip && r0f != m_lastR0f)
+        {
+            if (m_cAgcClkEnb) { const QSignalBlocker b(m_cAgcClkEnb); m_cAgcClkEnb->setChecked(clkOn); }
+            m_settings.m_agcClockEnable = clkOn;
+        }
+        if (followChip) m_lastR0f = r0f;
+    }
+    // R1C..R1E are write-only above the readable block: the controls show the settings last
+    // written (also when changed through the Web API).
+    if (m_sPdet3Gain) { const QSignalBlocker b(m_sPdet3Gain); m_sPdet3Gain->setValue(qBound(0, m_settings.m_pdet3Gain, 15)); }
+    if (m_sPdet1Gain) { const QSignalBlocker b(m_sPdet1Gain); m_sPdet1Gain->setValue(qBound(0, m_settings.m_pdet1Gain, 7)); }
+    if (m_sPdet2Gain) { const QSignalBlocker b(m_sPdet2Gain); m_sPdet2Gain->setValue(qBound(0, m_settings.m_pdet2Gain, 7)); }
+    if (m_sPdetClock) { const QSignalBlocker b(m_sPdetClock); m_sPdetClock->setValue(qBound(0, m_settings.m_pdetClock, 63)); }
+    if (m_cFilterExt) { const QSignalBlocker b(m_cFilterExt); m_cFilterExt->setChecked(m_settings.m_filterExt); }
+    if (m_rbPdet3Gain) m_rbPdet3Gain->setText(QString::number(qBound(0, m_settings.m_pdet3Gain, 15)));
+    if (m_rbPdet1Gain) m_rbPdet1Gain->setText(QString::number(qBound(0, m_settings.m_pdet1Gain, 7)));
+    if (m_rbPdet2Gain) m_rbPdet2Gain->setText(QString::number(qBound(0, m_settings.m_pdet2Gain, 7)));
+    if (m_rbPdetClock) m_rbPdetClock->setText(QString::number(qBound(0, m_settings.m_pdetClock, 63)));
+    if (m_rbPdetBits)
+    {
+        if (r06 < 0 || r0f < 0)
+        {
+            m_rbPdetBits->setText(tr("PDET readback: unavailable"));
+        }
+        else
+        {
+            const bool pdet1On = (r06 & 0x80) == 0;
+            const bool pdet3On = (r06 & 0x40) != 0;
+            const bool clkOn = (r0f & 0x02) == 0;
+            m_rbPdetBits->setText(tr("PDET readback: PDET1 %1 - PDET3 %2 - AGC clock %3")
+                    .arg(pdet1On ? tr("on") : tr("off"),
+                         pdet3On ? tr("on") : tr("off"),
+                         clkOn ? tr("running") : tr("stopped")));
+            m_rbPdetBits->setToolTip(tr(
+                "Live chip bits. R06=0x%1: bit7 PWD_PDET1=%2 (%3), bit6 PWD_PDET3=%4 (%5) "
+                "(called PWD_PDET2 in FlightAware's R860T code). "
+                "R0F=0x%6: bit1 CLK_AGC_ENB=%7 (%8).")
+                .arg(QStringLiteral("%1").arg(r06, 2, 16, QLatin1Char('0')).toUpper())
+                .arg((r06 >> 7) & 1).arg(pdet1On ? tr("on") : tr("off"))
+                .arg((r06 >> 6) & 1).arg(pdet3On ? tr("on") : tr("off"))
+                .arg(QStringLiteral("%1").arg(r0f, 2, 16, QLatin1Char('0')).toUpper())
+                .arg((r0f >> 1) & 1).arg(clkOn ? tr("running") : tr("stopped")));
+        }
+    }
+    if (m_rbAgcReadback)
+    {
+        const bool lnaAuto = (r05 >= 0) && ((r05 & 0x10) == 0);
+        const bool mixAuto = (r07 >= 0) && ((r07 & 0x10) != 0);
+        QString lnaText;
+        QString mixText;
+        if (!lnaAuto) lnaText = tr("LNA manual");
+        else if (r3LnaValid) lnaText = tr("LNA %1 = %2 dB").arg(r3LnaIdx).arg(r3LnaTenths / 10.0f, 0, 'f', 1);
+        else lnaText = tr("LNA --");
+        if (!mixAuto) mixText = tr("MIX manual");
+        else if (r3MixValid) mixText = tr("MIX %1 = %2 dB").arg(r3MixIdx).arg(r3MixTenths / 10.0f, 0, 'f', 1);
+        else mixText = tr("MIX --");
+        m_rbAgcReadback->setText(tr("AGC readback: %1 - %2").arg(lnaText, mixText));
+        if (r3 >= 0 && r3LnaValid && r3MixValid)
+        {
+            m_rbAgcReadback->setToolTip(tr(
+                "Live readback from R820T R03 (RF_INDICATOR) = 0x%1: bits 3:0 = LNA gain step index %2, "
+                "bits 7:4 = mixer gain step index %3; dB from the measured gain-step tables. The hardware "
+                "AGC only controls stages in Auto; a manual stage shows 'manual'.")
+                .arg(QStringLiteral("%1").arg(r3, 2, 16, QLatin1Char('0')).toUpper())
+                .arg(r3LnaIdx).arg(r3MixIdx));
+        }
+        else
+        {
+            m_rbAgcReadback->setToolTip(tr("Live AGC gain readback from R820T R03 (RF_INDICATOR) is unavailable (stock librtlsdr or read failed)."));
+        }
+    }
     if (r0e >= 0)
     {
         if (followChip && r0e != m_lastR0e)
@@ -2858,7 +3202,13 @@ void RTLSDRGui::updateRegisterReadback()
         const int idx = r05 & 0x0f;
         const int pct = s_lnaPercent(idx);
         if (lnaAgc) {
-            if (probeLnaValid) {
+            if (r3LnaValid) {
+                const int r3Idx = qBound(0, r3LnaIdx, 15);
+                m_rbLnaGain->setText(stageReadbackText(
+                    QStringLiteral("AGC %1").arg(r3Idx),
+                    QString::number(r3LnaTenths / 10.0f, 'f', 1) + QStringLiteral("dB"),
+                    QString::number(s_lnaPercent(r3Idx)) + QStringLiteral("%")));
+            } else if (probeLnaValid) {
                 const float db = probeLnaTenths / 10.0f;
                 int bestIdx = 0;
                 float bestDist = 1e9f;
@@ -2886,7 +3236,13 @@ void RTLSDRGui::updateRegisterReadback()
         const int idx = r07 & 0x0f;
         const int pct = s_mixPercent(idx);
         if (mixAgc) {
-            if (probeMixValid) {
+            if (r3MixValid) {
+                const int r3Idx = qBound(0, r3MixIdx, 15);
+                m_rbMixGain->setText(stageReadbackText(
+                    QStringLiteral("AGC %1").arg(r3Idx),
+                    QString::number(r3MixTenths / 10.0f, 'f', 1) + QStringLiteral("dB"),
+                    QString::number(s_mixPercent(r3Idx)) + QStringLiteral("%")));
+            } else if (probeMixValid) {
                 const float db = probeMixTenths / 10.0f;
                 int bestIdx = 0;
                 float bestDist = 1e9f;
@@ -2948,20 +3304,8 @@ void RTLSDRGui::updateRegisterReadback()
         if (!m_rawAccess) {
             m_rbTotal->setText(tr("%1 dB (stock)").arg(m_settings.m_gain / 10.0f, 0, 'f', 1));
         } else {
-            const int lnaIdx = r05 >= 0 ? (r05 & 0x0f) : (m_settings.m_lnaGain & 0x0f);
-            const int mixIdx = r07 >= 0 ? (r07 & 0x0f) : (m_settings.m_mixGain & 0x0f);
-            float lnaDb = s_lnaGainDb(qBound(0, lnaIdx, 15));
-            float mixDb = s_mixGainDb(qBound(0, mixIdx, 15));
             bool approximate = false;
-            if (lnaAgc) {
-                if (probeLnaValid) lnaDb = probeLnaTenths / 10.0f;
-                else approximate = true;
-            }
-            if (mixAgc) {
-                if (probeMixValid) mixDb = probeMixTenths / 10.0f;
-                else approximate = true;
-            }
-            const float totalDb = lnaDb + mixDb + activeVgaDb;
+            const float totalDb = currentTotalGainDb(&approximate);
             m_rbTotal->setText(tr("%1%2 dB").arg(approximate ? QStringLiteral("~") : QString())
                                            .arg(totalDb, 0, 'f', 2));
         }

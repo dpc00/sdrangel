@@ -72,10 +72,12 @@ public:
     int getReg03() const;
     int getReg04() const;
     int getReg05() const;
+    int getReg06() const;
     int getReg07() const;
     int getReg0c() const;
     int getReg0d() const;
     int getReg0e() const;
+    int getReg0f() const;
     int getRtlAgcField(int index) const;
     int getRtlAgcIfVal() const;
     int getSwAgcDriven() const;
@@ -89,6 +91,11 @@ public:
     int getAgcProbeState() const;
     int getAgcProbeLnaDbTenths() const;
     int getAgcProbeMixDbTenths() const;
+    // Live R3 (RF_INDICATOR) AGC gain readback decoded by librtlsdr.
+    int getAgcR3LnaIndex() const;
+    int getAgcR3MixIndex() const;
+    int getAgcR3LnaDbTenths() const;
+    int getAgcR3MixDbTenths() const;
     int getRtlAgcRfVal() const;
     int getRtlAgcLock() const;
     int getRtlAgcDagcVal() const;

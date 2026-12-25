@@ -76,6 +76,7 @@ private:
     void applyGainStaircase(int pos);
     void updateRegisterReadback();
     void updateSwAgcReadback();
+    float currentTotalGainDb(bool *approx = nullptr) const;
     QDial *m_dLnaGain = nullptr;
     QDial *m_dMixGain = nullptr;
     QDial *m_dVgaCode = nullptr;
@@ -83,9 +84,17 @@ private:
     QSlider *m_sLnaVthLow = nullptr;
     QSlider *m_sMixVthHigh = nullptr;
     QSlider *m_sMixVthLow = nullptr;
+    QSlider *m_sPdet3Gain = nullptr;
+    QSlider *m_sPdet1Gain = nullptr;
+    QSlider *m_sPdet2Gain = nullptr;
+    QSlider *m_sPdetClock = nullptr;
     ButtonSwitch *m_cLnaMode = nullptr;
     ButtonSwitch *m_cMixMode = nullptr;
     ButtonSwitch *m_cRfFilt = nullptr;
+    ButtonSwitch *m_cPdet1 = nullptr;
+    ButtonSwitch *m_cPdet3 = nullptr;
+    ButtonSwitch *m_cAgcClkEnb = nullptr;
+    ButtonSwitch *m_cFilterExt = nullptr;
     QLabel *m_rbLnaGain = nullptr;
     QLabel *m_rbMixGain = nullptr;
     QLabel *m_rbVgaCode = nullptr;
@@ -93,6 +102,12 @@ private:
     QLabel *m_rbLnaVthLow = nullptr;
     QLabel *m_rbMixVth = nullptr;
     QLabel *m_rbMixVthLow = nullptr;
+    QLabel *m_rbPdet3Gain = nullptr;
+    QLabel *m_rbPdet1Gain = nullptr;
+    QLabel *m_rbPdet2Gain = nullptr;
+    QLabel *m_rbPdetClock = nullptr;
+    QLabel *m_rbPdetBits = nullptr;
+    QLabel *m_rbAgcReadback = nullptr;
     QComboBox *m_comboAgcClock = nullptr;
     QLabel *m_rbAgcClock = nullptr;
     QLabel *m_rbIfBw = nullptr;
@@ -140,10 +155,12 @@ private:
     // last register values seen, so a change made by something other than a slider can be
     // told apart from a value still travelling back from the user's own change
     int m_lastR05 = -1;
+    int m_lastR06 = -1;
     int m_lastR07 = -1;
     int m_lastR0c = -1;
     int m_lastR0d = -1;
     int m_lastR0e = -1;
+    int m_lastR0f = -1;
 
 	Ui::RTLSDRGui* ui;
 
