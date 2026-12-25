@@ -179,18 +179,6 @@ settled by an AGC as well as manual values `[code]`.
 - **Total gain row**: sums the live LNA + MIX + active VGA stage gains in dB using the reference
   tables, choosing the VGA pin-word curve in pin mode and the VGA code table in code mode; `~`
   prefixes the value when a hardware AGC owns a stage whose internal gain has not been measured.
-  When LNA AGC or MIX AGC is on, a small **T** button on the Total gain line runs the AGC gain
-  probe: the thread temporarily sets the stage(s) manual, enables each AGC in turn, and solves
-  the AGC gain. With SAGC on it uses the VAGC word difference plus the measured RMS residual;
-  with SAGC off (and DAGC off) it takes over the VAGC pin to level the output to a fixed
-  reference RMS, then re-levels to that same output for each AGC phase and uses the reference
-  VGA word difference, so the starting VGA/gain-slider position cannot bias the result. Every
-  phase requires fresh 500 ms windows after a mode or VGA change (stale windows caused wrong
-  manual-looking values in an earlier version). With SAGC on the probe averages four fresh
-  windows and accepts RMS within 0.8 dB of target, because the SAGC word normally dithers by
-  tens of counts; the earlier tight per-tick test timed out on a noisy 96.1 MHz station. The
-  deduced dB and range percentage replace the stale register index on the AGC stage row and
-  make Total gain exact (no `~`).
   The compact LNA/MIX/VGA rows show a rotary knob, index, dB and percentage of each stage's
   range.
 - **SW AGC target**: stored and adjustable internally in 0.1 dB steps (-60.0..0.0 dBFS); the WebAPI
@@ -790,10 +778,10 @@ findings in 13.3 and UI fixes in 13.4 still apply.
 - At 96.1 MHz with both hardware AGCs on and SAGC on, target -11.6 dBFS, VAGC dithers around
   2266..2321 counts while window RMS moves about ±0.25 dB; this is normal loop dithering.
 
-### 13.3 T AGC gain probe: methods and defects found/fixed
+### 13.3 AGC gain probe: methods and defects found/fixed
 
-- The `T` button appears on the Total gain line whenever LNA AGC or MIX AGC is on (one or both).
-  With SAGC on it uses the VAGC word difference while SAGC holds the output level. With SAGC
+- The AGC gain probe is not exposed in the settings dialog. With SAGC on it uses the VAGC word
+  difference while SAGC holds the output level. With SAGC
   off (and DAGC off) it takes over the VAGC pin temporarily, levels the output to a fixed
   `-24 dBFS` reference using the reference VGA curve, re-levels to that same output RMS for
   each AGC phase (all manual, LNA AGC only, MIX AGC only), and derives the AGC gain from the
