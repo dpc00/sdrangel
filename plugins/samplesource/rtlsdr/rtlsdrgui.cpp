@@ -105,7 +105,10 @@ static inline int s_lnaPercent(int idx)
 }
 static inline int s_mixPercent(int idx)
 {
-    idx = qBound(0, idx, kRtlSdrGainMaxMixIndex);
+    // Hardware AGC can select mixer index 15 (0xF in R03[7:4]), the top register code.
+    // The measured step table puts index 15 at 15.3 dB, 0.8 dB below index 14 (16.1 dB),
+    // so the readback must not clamp 15 to 14 (which falsely showed 100% for both).
+    idx = qBound(0, idx, 15);
     return (int) std::lround((double) rtlsdrMixGainDb(idx) * 100.0 / (double) kRtlSdrMixMaxDb);
 }
 static inline int s_vgaPercent(int word)
@@ -3204,6 +3207,10 @@ void RTLSDRGui::updateRegisterReadback()
         if (lnaAgc) {
             if (r3LnaValid) {
                 const int r3Idx = qBound(0, r3LnaIdx, 15);
+                if (followChip && m_dLnaGain) {
+                    const QSignalBlocker b(m_dLnaGain);
+                    m_dLnaGain->setValue(s_lnaPercent(r3Idx));
+                }
                 m_rbLnaGain->setText(stageReadbackText(
                     QStringLiteral("AGC %1").arg(r3Idx),
                     QString::number(r3LnaTenths / 10.0f, 'f', 1) + QStringLiteral("dB"),
@@ -3238,6 +3245,10 @@ void RTLSDRGui::updateRegisterReadback()
         if (mixAgc) {
             if (r3MixValid) {
                 const int r3Idx = qBound(0, r3MixIdx, 15);
+                if (followChip && m_dMixGain) {
+                    const QSignalBlocker b(m_dMixGain);
+                    m_dMixGain->setValue(s_mixPercent(r3Idx));
+                }
                 m_rbMixGain->setText(stageReadbackText(
                     QStringLiteral("AGC %1").arg(r3Idx),
                     QString::number(r3MixTenths / 10.0f, 'f', 1) + QStringLiteral("dB"),
