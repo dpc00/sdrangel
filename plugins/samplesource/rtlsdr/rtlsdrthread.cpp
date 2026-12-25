@@ -2591,42 +2591,18 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     } else {
         const int hwLnaIdx = r03 >= 0 ? qBound(0, r03 & 0x0f, 15) : 0;
         const int hwMixIdx = r03 >= 0 ? qBound(0, (r03 >> 4) & 0x0f, 15) : 0;
-        // When a hardware AGC owns one or both front-end stages, switching that enable must
-        // not rewrite the other manual front-end stage. Hold SAGC's existing targets for the
-        // stages it still owns and let VGA absorb the difference (the hardware stage's live
-        // R03 gain is included). The old equal-percentage split is used only when VGA alone
-        // cannot reach newGainDb (target outside the VGA range), where the owned stage has
-        // to move to avoid losing the setpoint.
-        const int heldLna = lnaHwOwned ? hwLnaIdx
-                : qBound(0, m_swAgcLnaTarget.load(), 15);
-        const int heldMix = mixHwOwned ? hwMixIdx
-                : qBound(0, m_swAgcMixTarget.load(), 15);
-        const float heldLnaDb = rtlsdrLnaGainDb(heldLna);
-        const float heldMixDb = rtlsdrMixGainDb(heldMix);
-        const float heldTotalDb = heldLnaDb + heldMixDb;
-        const float vgaDb = newGainDb - heldTotalDb;
-        if (vgaDb >= 0.0f && vgaDb <= kRtlSdrVgaMaxDb) {
-            lna = heldLna;
-            mix = heldMix;
-            vgaWord = r82xxClampIfAgcRaw(r82xxGainDbToIfAgcRaw(vgaDb));
-            intendedTotalDb = heldTotalDb + r82xxIfAgcRawToGainDb(vgaWord);
-        } else {
-            const float hwLnaDb = lnaHwOwned ? rtlsdrLnaGainDb(hwLnaIdx) : 0.0f;
-            const float hwMixDb = mixHwOwned ? rtlsdrMixGainDb(hwMixIdx) : 0.0f;
-            const float hwDb = hwLnaDb + hwMixDb;
-            const float capLna = lnaHwOwned ? 0.0f : kRtlSdrLnaMaxDb;
-            const float capMix = mixHwOwned ? 0.0f : kRtlSdrMixMaxDb;
-            const float totalCap = capLna + capMix + kRtlSdrVgaMaxDb;
-            const float remDb = qBound(0.0f, newGainDb - hwDb, totalCap);
-            const float pct = totalCap > 0.0f ? remDb / totalCap : 0.0f;
-            lna = lnaHwOwned ? hwLnaIdx : rtlSdrNearestLnaIndex(pct * capLna);
-            mix = mixHwOwned ? hwMixIdx : rtlSdrNearestMixIndex(pct * capMix);
-            const float ownLnaDb = lnaHwOwned ? 0.0f : rtlsdrLnaGainDb(lna);
-            const float ownMixDb = mixHwOwned ? 0.0f : rtlsdrMixGainDb(mix);
-            const float fallbackVgaDb = qBound(0.0f, remDb - ownLnaDb - ownMixDb, kRtlSdrVgaMaxDb);
-            vgaWord = r82xxClampIfAgcRaw(r82xxGainDbToIfAgcRaw(fallbackVgaDb));
-            intendedTotalDb = hwDb + ownLnaDb + ownMixDb + r82xxIfAgcRawToGainDb(vgaWord);
-        }
+        // Hardware-owned stages keep their live R03 indices; allocate only the gain
+        // still owned by SAGC using the selected distribution plan instead of re-splitting
+        // the remainder equally by percentage. That old branch made toggling one hardware AGC
+        // checkbox massively rewrite the other manual stage even when the SAGC target had not
+        // changed.
+        const RtlSdrGainStep step = rtlSdrGainStepForDbLocked(
+                newGainDb, gainDist, lnaHwOwned, hwLnaIdx, mixHwOwned, hwMixIdx);
+        lna = lnaHwOwned ? hwLnaIdx : step.lna;
+        mix = mixHwOwned ? hwMixIdx : step.mix;
+        vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
+        intendedTotalDb = rtlsdrLnaGainDb(lna) + rtlsdrMixGainDb(mix)
+                        + r82xxIfAgcRawToGainDb(vgaWord);
     }
     m_swAgcGainDb.store(intendedTotalDb);
 
