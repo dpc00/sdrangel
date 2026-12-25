@@ -163,6 +163,29 @@ Bench test results on this R820T (94.7 MHz strong FM station, direct raw-registe
 
 To use hardware mixer AGC: enable PDET3, keep LNA and MIX in Auto, **raise the PDET3 take-off control** (the default 2 is usually not enough; start at 8-12 and go up to 15 if needed) and lower MIX_VTH until the mixer is where you want it (start around hi 3 / lo 2, or hi 1 / lo 0 for strong signals). Software AGC (SAGC) remains the stable, repeatable AGC path and is the recommended default; hardware LNA/MIX AGC is optional.
 
+### Hardware AGC enable bits, SAGC interaction and isolated test results (2026-12-25)
+
+**Enable bit polarity (manufacturer, verified by register readback).** The two mode bits have opposite polarity:
+- R05[4] `LNA_GAIN_MODE`: **0 = auto (hardware LNA AGC)**, 1 = manual. The "LNA AGC" checkbox is checked when the bit is 0.
+- R07[4] `MIXGAIN_MODE`: 0 = manual, **1 = auto (hardware mixer AGC)**. The "MIX AGC" checkbox is checked when the bit is 1.
+- R03 low nibble = LNA step index, high nibble = mixer step index (confirmed by LNA_VTH and MIX_VTH sweeps). In hardware Auto the live index is the R03 nibble; the manual R05/R07 low nibble is stale and not the index the chip is using.
+- UI, WebAPI, thread writes and SAGC ownership checks all use this polarity. Direct SAGC-off tests showed no inversion: enabling LNA AGC changed only R05[4] and R03 low nibble; enabling MIX AGC changed only R07[4] and R03 high nibble.
+
+**With SAGC off, each hardware AGC changes only its own stage** (94.7 MHz FM, SAGC off, VGA pin word fixed at -2146 = 11.49 dB, manual start LNA 8 = 19.2 dB, MIX 8 = 10.5 dB, R05=0x98, R07=0x68):
+- LNA AGC on only, PDET1 gain 1 / PDET2 gain 2, LNA_VTH hi 6 / lo 3: R05=0x88 (bit4=0 auto), R07=0x68 (manual 8), R03 low nibble **8 → 13** (LNA 19.2 → 28.7 dB); MIX stayed manual 8; VGA stayed -2146. Lowering LNA_VTH to hi 1 / lo 0 stepped LNA **13 → 11** while MIX and VGA stayed fixed.
+- MIX AGC on only with LNA manual 15 (set high so the mixer sees enough level), MIX_VTH hi 3 / lo 2, PDET3 gain 15: R05=0x9F (manual 15), R07=0x78 (bit4=1 auto), R03 high nibble **8 → 11** (MIX manual 10.5 dB → auto 13.9 dB); LNA stayed manual 15; VGA stayed -2146. At 1090 MHz ADS-B with SAGC off: LNA AGC on moved LNA 8 → 15; MIX AGC on moved MIX manual 14 → auto index 15 (15.3 dB), LNA unchanged.
+
+**Real signal-chain interdependence (not crossed enables).** At 94.7 MHz, MIX AGC with LNA manual 8 (weaker signal into the mixer) stayed pegged at mixer 15 even with MIX_VTH 3/2 and PDET3 gain 15; raising manual LNA to 15 increased the level at the mixer detector and the MIX AGC then stepped to index 11. In a both-Auto state, changing LNA detector settings moved the LNA index (5 → 15) and consequently changed the signal into the mixer, which moved the mixer index (15 → 7). Both loops read the same RF chain, so one stage's gain changes the detector drive of the other; the enables themselves do not cross.
+
+**With SAGC on, toggling a hardware enable changes SAGC's stage ownership and SAGC rewrites the remaining manual stages** (1090 MHz ADS-B, SAGC profile 5 clip guard):
+- Enabling LNA AGC only (R05[4]=0, R07[4]=0 manual) made SAGC own MIX + VGA; SAGC's equal-percentage split of the remainder dropped **MIX 14 → 6** (16.1 → 6.3 dB) and moved VGA 17.4 → 19.03 dB.
+- Enabling MIX AGC only (R05[4]=1 manual, R07[4]=1) made SAGC own LNA + VGA; SAGC's split dropped **LNA 15 → 7** (33.5 → 16.6 dB) and moved VGA to 27.63 dB.
+- In both cases the register modes confirmed only the enabled stage was in Auto; the other stage's change was SAGC writing its manual index. This is why the enables look "switched" when toggled with SAGC active.
+- The ADS-B clip guard also changes Output gain on live traffic on its own: it backed off 67.00 → 58.83 → 50.83 dB during an 8 s wait and then climbed 50.83 → 63.53 dB with no setting change. For any AGC-enable A/B test, turn SAGC off first; otherwise SAGC reallocation and clip-guard drift contaminate the result.
+- At 1090 MHz ADS-B with no strong signal, hardware LNA/MIX AGC sit at maximum index (15) under ordinary thresholds; start manual gains below max (e.g. 8) and/or adjust PDET/take-off and thresholds to see them move. FM broadcast (e.g. 94.7 MHz) gives a stronger signal for experiments (with LNA manual 8 and MIX_VTH 3/2 / PDET3 15 needed to get mixer action below max).
+
+**Guidance:** treat SAGC as the normal gain loop; the hardware AGC checkboxes are advanced experiment controls. If you enable hardware AGC while SAGC is on, expect the other stage's manual gain to be reallocated by SAGC even while the register bits are correct. For clean hardware-AGC evaluation: SAGC off, one stage Auto at a time, non-max manual start index, fixed VGA word, and monitor R05/R07 mode bits + R03 indices.
+
 librtlsdr init defaults:
 
 | Setting | Default |
