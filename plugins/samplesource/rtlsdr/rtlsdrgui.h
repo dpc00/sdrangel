@@ -100,7 +100,6 @@ private:
     QPushButton *m_firEditButton = nullptr;
     QLabel *m_rbFir = nullptr;
     QLabel *m_rbTotal = nullptr;
-    QPushButton *m_agcTestButton = nullptr;
     ButtonSwitch *m_cSwAgc = nullptr;
     QLabel *m_rbSwAgc = nullptr;
     QSlider *m_sSwAgcTarget = nullptr;

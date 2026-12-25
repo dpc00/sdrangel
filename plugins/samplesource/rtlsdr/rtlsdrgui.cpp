@@ -2301,14 +2301,6 @@ void RTLSDRGui::setupAdvancedDialog()
     m_rbTotal->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_rbTotal->setToolTip(tr("Estimated LNA+MIX+VGA gain from reference tables."));
     totalLayout->addWidget(m_rbTotal, 1);
-    m_agcTestButton = new QPushButton(tr("T"), totalRow);
-    m_agcTestButton->setFixedSize(22, 20);
-    m_agcTestButton->setToolTip(tr("Measure hardware AGC gain."));
-    m_agcTestButton->setVisible(false);
-    totalLayout->addWidget(m_agcTestButton);
-    connect(m_agcTestButton, &QPushButton::clicked, this, [this]() {
-        if (m_sampleSource) m_sampleSource->requestAgcGainProbe();
-    });
     QFormLayout *nominalForm = new QFormLayout();
     nominalForm->addRow(tr("Total gain"), totalRow);
     stagesLayout->addLayout(nominalForm);
@@ -2857,7 +2849,6 @@ void RTLSDRGui::updateRegisterReadback()
     const bool lnaAgc = (r05 >= 0) && ((r05 & 0x10) == 0);
     const bool mixAgc = (r07 >= 0) && ((r07 & 0x10) != 0);
     const bool vgaPin = (r0c >= 0) && ((r0c & 0x10) != 0);
-    const int probeState = m_sampleSource ? m_sampleSource->getAgcProbeState() : 0;
     const int probeLnaTenths = m_sampleSource ? m_sampleSource->getAgcProbeLnaDbTenths() : -99999;
     const int probeMixTenths = m_sampleSource ? m_sampleSource->getAgcProbeMixDbTenths() : -99999;
     const bool probeLnaValid = probeLnaTenths > -90000;
@@ -2917,28 +2908,6 @@ void RTLSDRGui::updateRegisterReadback()
                 QString::number(idx),
                 QString::number(s_mixGainDb(idx), 'f', 1) + QStringLiteral("dB"),
                 QString::number(pct) + QStringLiteral("%")));
-        }
-    }
-    if (m_agcTestButton) {
-        const bool showTest = lnaAgc || mixAgc;
-        const bool rmsMode = !m_settings.m_swAgc && !m_settings.m_agc;
-        m_agcTestButton->setVisible(showTest);
-        m_agcTestButton->setEnabled(showTest && m_rawAccess && probeState != 1
-                                    && (m_settings.m_swAgc || rmsMode));
-        m_agcTestButton->setText(probeState == 1 ? tr("...") : tr("T"));
-        if (probeState == 1) {
-            m_agcTestButton->setToolTip(tr("Measuring AGC gain..."));
-        } else if (!m_settings.m_swAgc && m_settings.m_agc) {
-            m_agcTestButton->setToolTip(tr("Turn DAGC off to probe with SAGC off."));
-        } else if (probeState == 3) {
-            m_agcTestButton->setToolTip(tr("AGC probe failed; click T to retry."));
-        } else if (probeState == 2 && probeLnaValid && probeMixValid) {
-            m_agcTestButton->setToolTip(tr("AGC gain: LNA %1 dB, MIX %2 dB.")
-                .arg(probeLnaTenths / 10.0, 0, 'f', 1).arg(probeMixTenths / 10.0, 0, 'f', 1));
-        } else if (m_settings.m_swAgc) {
-            m_agcTestButton->setToolTip(tr("Measure hardware AGC gain."));
-        } else {
-            m_agcTestButton->setToolTip(tr("Measure hardware AGC gain with SAGC off."));
         }
     }
     float activeVgaDb = 0.0f;
