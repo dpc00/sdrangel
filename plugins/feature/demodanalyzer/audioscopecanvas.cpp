@@ -10,6 +10,7 @@
 #include <QNativeGestureEvent>
 #include <QOpenGLContext>
 #include <QOpenGLShaderProgram>
+#include <QVector2D>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -36,9 +37,55 @@ static const char* kTexVertexShader =
 static const char* kTexFragmentShader =
     "#version 330 core\n"
     "uniform sampler2D uTex;\n"
+    "uniform vec2 uTexel;\n"
+    "uniform int uPalette;\n"
+    "uniform int uGlow;\n"
     "in vec2 vUv;\n"
     "out vec4 fColor;\n"
-    "void main() { fColor = vec4(texture(uTex, vUv).rgb, 1.0); }\n";
+    "vec3 ramp(float t, int mode) {\n"
+    "  vec3 c;\n"
+    "  if (mode == 1) {\n"
+    "    c = mix(vec3(0.0), vec3(0.04,0.35,0.18), smoothstep(0.0,0.35,t));\n"
+    "    c = mix(c, vec3(0.25,0.95,0.55), smoothstep(0.35,0.75,t));\n"
+    "    c = mix(c, vec3(0.80,1.0,0.88), smoothstep(0.75,1.0,t));\n"
+    "  } else if (mode == 2) {\n"
+    "    c = mix(vec3(0.0), vec3(0.35,0.12,0.0), smoothstep(0.0,0.35,t));\n"
+    "    c = mix(c, vec3(1.0,0.55,0.08), smoothstep(0.35,0.75,t));\n"
+    "    c = mix(c, vec3(1.0,0.92,0.68), smoothstep(0.75,1.0,t));\n"
+    "  } else if (mode == 3) {\n"
+    "    c = mix(vec3(0.0), vec3(0.10,0.0,0.35), smoothstep(0.0,0.25,t));\n"
+    "    c = mix(c, vec3(0.0,0.35,1.0), smoothstep(0.25,0.50,t));\n"
+    "    c = mix(c, vec3(0.0,1.0,0.55), smoothstep(0.50,0.75,t));\n"
+    "    c = mix(c, vec3(1.0,0.95,0.55), smoothstep(0.75,1.0,t));\n"
+    "  } else {\n"
+    "    c = mix(vec3(0.0), vec3(0.02,0.30,0.10), smoothstep(0.0,0.35,t));\n"
+    "    c = mix(c, vec3(0.15,0.98,0.35), smoothstep(0.35,0.75,t));\n"
+    "    c = mix(c, vec3(0.82,1.0,0.90), smoothstep(0.75,1.0,t));\n"
+    "  }\n"
+    "  return c;\n"
+    "}\n"
+    "void main() {\n"
+    "  float core = texture(uTex, vUv).r;\n"
+    "  float t = core;\n"
+    "  if (uGlow != 0) {\n"
+    "    float g = 0.0;\n"
+    "    g += texture(uTex, vUv + vec2( 1.5*uTexel.x, 0.0)).r;\n"
+    "    g += texture(uTex, vUv + vec2(-1.5*uTexel.x, 0.0)).r;\n"
+    "    g += texture(uTex, vUv + vec2(0.0,  1.5*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2(0.0, -1.5*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2( 1.1*uTexel.x,  1.1*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2(-1.1*uTexel.x,  1.1*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2( 1.1*uTexel.x, -1.1*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2(-1.1*uTexel.x, -1.1*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2( 3.5*uTexel.x, 0.0)).r;\n"
+    "    g += texture(uTex, vUv + vec2(-3.5*uTexel.x, 0.0)).r;\n"
+    "    g += texture(uTex, vUv + vec2(0.0,  3.5*uTexel.y)).r;\n"
+    "    g += texture(uTex, vUv + vec2(0.0, -3.5*uTexel.y)).r;\n"
+    "    t += (g / 12.0) * 0.9;\n"
+    "  }\n"
+    "  t = 1.0 - exp(-max(t, 0.0) * 2.0);\n"
+    "  fColor = vec4(ramp(clamp(t, 0.0, 1.0), uPalette), 1.0);\n"
+    "}\n";
 
 AudioScopeCanvas::AudioScopeCanvas(QWidget *parent) :
     QOpenGLWidget(parent),
@@ -57,11 +104,14 @@ AudioScopeCanvas::AudioScopeCanvas(QWidget *parent) :
     m_fbW(0),
     m_fbH(0),
     m_clearRequested(true),
-    m_zoom(2.0),
+    m_zoom(1.0),
     m_mode(0),
-    m_decayRate(50),
-    m_smooth(true),
-    m_lastPaintNs(-1)
+    m_persistenceMs(500),
+    m_smooth(false),
+    m_palette(0),
+    m_glow(true),
+    m_lastPaintNs(-1),
+    m_lastActivityNs(-1)
 {
     setObjectName("audioScopeCanvas");
     setWindowTitle(tr("Scope"));
@@ -69,6 +119,8 @@ AudioScopeCanvas::AudioScopeCanvas(QWidget *parent) :
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setFocusPolicy(Qt::StrongFocus);
     m_paintClock.start();
+    m_decayTimer.setInterval(33);
+    connect(&m_decayTimer, &QTimer::timeout, this, [this]() { update(); });
 }
 
 QSize AudioScopeCanvas::sizeHint() const
@@ -188,7 +240,7 @@ void AudioScopeCanvas::ensureFbo()
     m_fbH = nh;
     glGenTextures(1, &m_fboTex);
     glBindTexture(GL_TEXTURE_2D, m_fboTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_fbW, m_fbH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, m_fbW, m_fbH, 0, GL_RGBA, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -244,7 +296,7 @@ void AudioScopeCanvas::drawTraceIntoFbo()
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
     m_lineProg->bind();
-    m_lineProg->setUniformValue("uColor", QVector4D(0.42f, 0.95f, 0.62f, 1.0f));
+    m_lineProg->setUniformValue("uColor", QVector4D(0.75f, 0.75f, 0.75f, 1.0f));
     glBindVertexArray(m_traceVao);
     std::vector<float> verts;
     for (const QVector<QPointF>& segment : m_pendingSegments) {
@@ -332,9 +384,9 @@ void AudioScopeCanvas::paintGL()
         glClear(GL_COLOR_BUFFER_BIT);
         m_clearRequested = false;
     } else if (dt > 0.0) {
-        // Decay brightness exponentially: dst *= exp(-decayRate * dt).
-        // Pixels fade to zero and stay zero, so old segments disappear by decay only.
-        const float fade = (float) std::exp(-(double) m_decayRate * dt);
+        // Afterglow: brightness falls with the configured persistence time constant (ms).
+        const double tau = std::max(0.001, (double) m_persistenceMs / 1000.0);
+        const float fade = (float) std::exp(-dt / tau);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ZERO, GL_SRC_COLOR);
         m_lineProg->bind();
@@ -344,6 +396,14 @@ void AudioScopeCanvas::paintGL()
         glBindVertexArray(0);
     }
     drawTraceIntoFbo();
+
+    if ((m_lastActivityNs >= 0) && m_pendingSegments.isEmpty()) {
+        const double tau = std::max(0.001, (double) m_persistenceMs / 1000.0);
+        const double quiet = (double) (nowNs - m_lastActivityNs) * 1e-9;
+        if (quiet > tau * 8.0) {
+            m_decayTimer.stop();
+        }
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
     glViewport(0, 0, m_fbW, m_fbH);
@@ -369,6 +429,9 @@ void AudioScopeCanvas::paintGL()
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, m_fboTex);
         m_texProg->setUniformValue("uTex", 0);
+        m_texProg->setUniformValue("uTexel", QVector2D(1.0f / (float) m_fbW, 1.0f / (float) m_fbH));
+        m_texProg->setUniformValue("uPalette", m_palette);
+        m_texProg->setUniformValue("uGlow", m_glow ? 1 : 0);
         glBindVertexArray(m_quadVao);
         glDrawArrays(GL_TRIANGLES, 0, 6);
         glBindVertexArray(0);
@@ -383,6 +446,10 @@ void AudioScopeCanvas::addSegments(const QVector<QVector<QPointF>>& segments)
         return;
     }
     m_pendingSegments += segments;
+    m_lastActivityNs = m_paintClock.nsecsElapsed();
+    if (!m_decayTimer.isActive()) {
+        m_decayTimer.start();
+    }
     update();
 }
 
@@ -390,15 +457,19 @@ void AudioScopeCanvas::clearTrace()
 {
     m_pendingSegments.clear();
     m_clearRequested = true;
+    m_lastActivityNs = -1;
+    m_decayTimer.stop();
     update();
 }
 
-void AudioScopeCanvas::setView(double zoom, int mode, int decayRate, bool smooth)
+void AudioScopeCanvas::setView(double zoom, int mode, int persistenceMs, bool smooth, int palette, bool glow)
 {
     m_zoom = zoom;
     m_mode = mode;
-    m_decayRate = std::max(1, decayRate);
+    m_persistenceMs = std::max(50, persistenceMs);
     m_smooth = smooth;
+    m_palette = palette;
+    m_glow = glow;
     update();
 }
 

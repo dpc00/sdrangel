@@ -14,6 +14,7 @@
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLWidget>
 #include <QPointF>
+#include <QTimer>
 #include <QVector>
 
 class QOpenGLShaderProgram;
@@ -28,7 +29,7 @@ public:
     QSize minimumSizeHint() const override;
     void addSegments(const QVector<QVector<QPointF>>& segments);
     void clearTrace();
-    void setView(double zoom, int mode, int decayRate, bool smooth);
+    void setView(double zoom, int mode, int persistenceMs, bool smooth, int palette, bool glow);
 signals:
     void zoomRequested(double zoom);
 protected:
@@ -60,10 +61,14 @@ private:
     bool m_clearRequested;
     double m_zoom;
     int m_mode;
-    int m_decayRate;
+    int m_persistenceMs;
     bool m_smooth;
+    int m_palette;
+    bool m_glow;
+    QTimer m_decayTimer;
     QElapsedTimer m_paintClock;
     qint64 m_lastPaintNs;
+    qint64 m_lastActivityNs;
 };
 
 #endif // INCLUDE_FEATURE_DEMODANALYZER_AUDIOSCOPECANVAS_H_

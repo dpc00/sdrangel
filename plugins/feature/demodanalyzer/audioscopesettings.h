@@ -20,10 +20,12 @@ class AudioScopeSettings : public Serializable
 public:
     int m_mode;          //!< 0 = L/R, 1 = 90 degree Hilbert
     double m_zoom;       //!< 0.25 .. 8.0
-    int m_decay;         //!< exponential brightness decay rate in s^-1 (2..98)
+    int m_persistenceMs; //!< afterglow time constant in ms (50..5000)
     int m_segmentMs;     //!< trace segment length in ms (3..85)
     int m_granularity;   //!< draw one point every N samples (1..32)
     bool m_smooth;       //!< interpolate with Catmull-Rom spline
+    int m_palette;       //!< colour ramp: 0 laser green, 1 phosphor, 2 amber, 3 RGB
+    bool m_glow;         //!< add a soft glow around the trace
 
     AudioScopeSettings();
     void resetToDefaults();

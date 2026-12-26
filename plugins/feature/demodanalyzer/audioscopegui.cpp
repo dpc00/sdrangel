@@ -38,8 +38,18 @@ AudioScopeGUI::AudioScopeGUI(QWidget *parent) :
     });
     connect(ui->decay, &QSlider::valueChanged, this, [this](int value) {
         if (!m_doApply) return;
-        m_settings.m_decay = value;
+        m_settings.m_persistenceMs = value;
         updateDecayLabel();
+        applyToBuddies();
+    });
+    connect(ui->colorScheme, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (!m_doApply) return;
+        m_settings.m_palette = qBound(0, index, 3);
+        applyToBuddies();
+    });
+    connect(ui->glow, &QCheckBox::toggled, this, [this](bool checked) {
+        if (!m_doApply) return;
+        m_settings.m_glow = checked;
         applyToBuddies();
     });
     connect(ui->segmentMs, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
@@ -84,7 +94,7 @@ void AudioScopeGUI::resetToDefaults()
 
 void AudioScopeGUI::updateDecayLabel()
 {
-    ui->decayValue->setText(QStringLiteral("%1 /s").arg(m_settings.m_decay));
+    ui->decayValue->setText(QStringLiteral("%1 ms").arg(m_settings.m_persistenceMs));
 }
 
 void AudioScopeGUI::updateSettings()
@@ -92,13 +102,17 @@ void AudioScopeGUI::updateSettings()
     m_doApply = false;
     const QSignalBlocker bm(ui->mode);
     const QSignalBlocker bz(ui->zoom);
+    const QSignalBlocker bc(ui->colorScheme);
+    const QSignalBlocker bgl(ui->glow);
     const QSignalBlocker bd(ui->decay);
     const QSignalBlocker bl(ui->segmentMs);
     const QSignalBlocker bg(ui->granularity);
     const QSignalBlocker bs(ui->smooth);
     ui->mode->setCurrentIndex(qBound(0, m_settings.m_mode, 1));
     ui->zoom->setValue(qBound(0.25, m_settings.m_zoom, 8.0));
-    ui->decay->setValue(qBound(2, m_settings.m_decay, 98));
+    ui->colorScheme->setCurrentIndex(qBound(0, m_settings.m_palette, 3));
+    ui->glow->setChecked(m_settings.m_glow);
+    ui->decay->setValue(qBound(50, m_settings.m_persistenceMs, 5000));
     updateDecayLabel();
     ui->segmentMs->setValue(qBound(3, m_settings.m_segmentMs, 85));
     ui->granularity->setValue(qBound(1, m_settings.m_granularity, 32));
@@ -114,7 +128,8 @@ void AudioScopeGUI::applyToBuddies()
     }
     if (m_canvas) {
         m_canvas->setView(m_settings.m_zoom, m_settings.m_mode,
-                          m_settings.m_decay, m_settings.m_smooth);
+                          m_settings.m_persistenceMs, m_settings.m_smooth,
+                          m_settings.m_palette, m_settings.m_glow);
     }
 }
 

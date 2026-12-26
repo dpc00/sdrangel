@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>520</width>
+    <width>640</width>
     <height>60</height>
    </rect>
   </property>
@@ -95,7 +95,7 @@
         <double>0.250000000000000</double>
        </property>
        <property name="value">
-        <double>2.000000000000000</double>
+        <double>1.000000000000000</double>
        </property>
        <property name="toolTip">
         <string>Trace magnification (mouse wheel / two-finger drag on the scope also zooms)</string>
@@ -103,9 +103,56 @@
       </widget>
      </item>
      <item>
+      <widget class="QLabel" name="colorLabel">
+       <property name="text">
+        <string>Color</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="colorScheme">
+       <property name="toolTip">
+        <string>Colour ramp mapped to trace brightness and persistence</string>
+       </property>
+       <item>
+        <property name="text">
+         <string>Laser green</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Phosphor</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Amber</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Laser RGB</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="glow">
+       <property name="text">
+        <string>Glow</string>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+       <property name="toolTip">
+        <string>Add a soft glow around the trace</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QLabel" name="decayLabelTitle">
        <property name="text">
-        <string>Decay</string>
+        <string>Persistence</string>
        </property>
       </widget>
      </item>
@@ -124,25 +171,25 @@
         </size>
        </property>
        <property name="minimum">
-        <number>2</number>
+        <number>50</number>
        </property>
        <property name="maximum">
-        <number>98</number>
+        <number>5000</number>
        </property>
        <property name="singleStep">
-        <number>1</number>
+        <number>25</number>
        </property>
        <property name="pageStep">
-        <number>10</number>
+        <number>200</number>
        </property>
        <property name="value">
-        <number>50</number>
+        <number>500</number>
        </property>
        <property name="orientation">
         <enum>Qt::Horizontal</enum>
        </property>
        <property name="toolTip">
-        <string>Brightness decay rate in s^-1: segments fade exponentially to zero. 50 s^-1 = 20 ms time constant.</string>
+        <string>Afterglow time constant in milliseconds (50..5000 ms): brightness falls to 37% after this time</string>
        </property>
       </widget>
      </item>
@@ -150,12 +197,12 @@
       <widget class="QLabel" name="decayValue">
        <property name="minimumSize">
         <size>
-         <width>44</width>
+         <width>56</width>
          <height>0</height>
         </size>
        </property>
        <property name="text">
-        <string>50 /s</string>
+        <string>500 ms</string>
        </property>
        <property name="alignment">
         <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -172,7 +219,7 @@
      <item>
       <widget class="QLabel" name="lengthLabel">
        <property name="text">
-        <string>Length</string>
+        <string>Trace length</string>
        </property>
       </widget>
      </item>
@@ -210,7 +257,7 @@
      <item>
       <widget class="QLabel" name="granularityLabel">
        <property name="text">
-        <string>Granularity</string>
+        <string>Point step</string>
        </property>
       </widget>
      </item>
@@ -251,7 +298,7 @@
         <string>Smooth</string>
        </property>
        <property name="checked">
-        <bool>true</bool>
+        <bool>false</bool>
        </property>
        <property name="toolTip">
         <string>Cubic interpolation between samples (Catmull-Rom spline) for a smoother trace</string>

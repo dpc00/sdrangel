@@ -127,11 +127,13 @@ This is the same display as with the channel analyzer scope view. Input is a rea
 
 An audio Lissajous / vectorscope view of the selected source's stereo or mono audio (the same `demod` data pipe as the spectrum and scope views).
 
-- **Mode**: `L / R` draws X = left audio, Y = right audio (stereo balance, separation, phase correlation and mono fold-down; a mono source is shown on the diagonal). `90° Hilbert` draws X = mid `(L+R)/2` and Y = the same signal shifted 90° by a windowed 2049-tap Hilbert FIR.
-- **Zoom**: magnifies the trace (0.25× to 8×). Mouse wheel or a two-finger drag on the canvas also zooms.
-- **Decay**: exponential brightness decay rate in s⁻¹ (2–98; default 50 = 20 ms time constant). Segments fade continuously to zero rather than being deleted after a fixed time.
-- **Length**: audio time covered by each trace segment (3–85 ms; default 21 ms).
-- **Granularity**: draw one point every N audio samples (1–32; default 1). Higher values produce coarser line segments.
-- **Smooth**: interpolate between samples with a Catmull-Rom cubic spline to render a smoother trace.
+- **Mode**: `L / R` draws X = left audio, Y = right audio (stereo balance, separation, phase correlation and mono fold-down; a mono source is shown on the diagonal). `90? Hilbert` draws X = mid `(L+R)/2` and Y = the same signal shifted 90? by a windowed 2049-tap Hilbert FIR.
+- **Zoom**: magnifies the trace (0.25? to 8?; default 1?). Mouse wheel or a two-finger drag on the canvas also zooms.
+- **Color**: colour ramp mapped to trace brightness/persistence: **Laser green**, **Phosphor**, **Amber** or **Laser RGB**.
+- **Glow**: adds a soft halo around the trace.
+- **Persistence**: afterglow time constant in milliseconds (50?5000 ms; default 500 ms). Brightness falls exponentially with this time constant and the canvas keeps repainting while traces fade, even after audio stops.
+- **Trace length**: audio time covered by each trace segment (3?85 ms; default 21 ms).
+- **Point step**: draw one point every N audio samples (1?32; default 1). Higher values produce coarser line segments.
+- **Smooth**: interpolate between samples with a Catmull-Rom cubic spline to render a smoother trace (off by default).
 
-The display uses an OpenGL accumulation framebuffer with frame-time-based exponential fade; new segments are drawn once and left to decay.
+The display uses a floating-point OpenGL accumulation framebuffer with frame-time-based exponential persistence, an intensity colour ramp and optional glow; new segments are drawn once and left to afterglow.
