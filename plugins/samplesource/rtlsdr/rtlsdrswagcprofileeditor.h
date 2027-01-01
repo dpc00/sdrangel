@@ -145,7 +145,7 @@ private:
             return;
         }
 
-        const double lo = (m_min > 0.0) ? m_min : m_baseSliderMin;
+        double lo = (m_min > 0.0) ? m_min : m_baseSliderMin;
         const double hi = m_max;
         if (lo <= 0.0 || hi <= lo) {
             return;
@@ -154,6 +154,9 @@ private:
             m_sliderMin = m_baseSliderMin;
             m_sliderMax = m_baseSliderMax;
             return;
+        }
+        if (v <= lo) {
+            lo = v / 100.0;
         }
         const double clamped = qBound(lo, v, hi);
         if (clamped <= lo || clamped >= hi) {

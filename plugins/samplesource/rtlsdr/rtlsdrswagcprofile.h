@@ -104,7 +104,7 @@ struct RtlSdrSwAgcCustomProfile
             p.rmsTargetDb = -3.0; p.rmsTauMs = 100.0;
             p.attackTauMs = 1500.0; p.releaseTauMs = 1500.0;
             p.deadbandDb = 0.15; p.maxStepDb = 0.8;
-            p.clipBackoffDb = 1.2; p.clipThresholdPct = 0.0;
+            p.clipBackoffDb = 1.2; p.clipThresholdPct = 0.001;
             // Any ADC clipping triggers the proportional backoff; slow-creep recovery after
             // a clip uses the same tuned ADS-B guard timing.
             p.peakGuardDb = -2.0; p.targetPeakDb = -3.3; p.peakDecayPerStepDb = 0.021;
