@@ -1318,11 +1318,12 @@ int RTLSDRInput::webapiSettingsPutPatch(
     {
         if (rawOk) {
             if (settings.m_swAgc && !settings.m_agc) {
-                const bool clipGuard = RtlSdrSwAgcProfileStore::resolve(
+                const int profileMode = RtlSdrSwAgcProfileStore::resolve(
                         qBound(0, settings.m_swAgcProfile, 255),
-                        settings.m_swAgcProfiles, settings.m_swAgcCustom).mode
-                        == RtlSdrSwAgcCustomProfile::SENSOR_PEAK;
-                if (clipGuard) {
+                        settings.m_swAgcProfiles, settings.m_swAgcCustom).mode;
+                const bool gainOverride = (profileMode == RtlSdrSwAgcCustomProfile::SENSOR_PEAK)
+                        || (profileMode == RtlSdrSwAgcCustomProfile::SENSOR_ADSB);
+                if (gainOverride) {
                     const int pos = rtlSdrAgcLadderPosForGain(settings.m_gain);
                     requestSwAgcGainOverride((float) pos * kRtlSdrAgcLadderStepDb);
                 }

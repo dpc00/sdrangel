@@ -94,11 +94,13 @@ static QString rtlSdrEffectiveProfileStore(const RTLSDRSettings &s)
     return RtlSdrSwAgcProfileStore::loadFile();
 }
 
-static bool rtlSdrProfileIsPeakSensor(const RTLSDRSettings &s)
+static bool rtlSdrProfileAllowsGainOverride(const RTLSDRSettings &s)
 {
-    return RtlSdrSwAgcProfileStore::resolve(
+    const int mode = RtlSdrSwAgcProfileStore::resolve(
             qBound(0, s.m_swAgcProfile, 255),
-            rtlSdrEffectiveProfileStore(s), s.m_swAgcCustom).mode == RtlSdrSwAgcCustomProfile::SENSOR_PEAK;
+            rtlSdrEffectiveProfileStore(s), s.m_swAgcCustom).mode;
+    return (mode == RtlSdrSwAgcCustomProfile::SENSOR_PEAK)
+        || (mode == RtlSdrSwAgcCustomProfile::SENSOR_ADSB);
 }
 
 static void rtlSdrFillProfileCombo(QComboBox *combo, const RTLSDRSettings &s)
@@ -1323,10 +1325,10 @@ void RTLSDRGui::displayGains()
         ui->gain->setMaximum(kRtlSdrAgcLadderSize - 1);
         ui->gain->setSingleStep(1);    // 0.01 dB
         ui->gain->setPageStep(100);    // 1.00 dB
-        const bool clipGuardOverride = m_settings.m_swAgc
-                && rtlSdrProfileIsPeakSensor(m_settings);
-        ui->gain->setEnabled(!m_settings.m_swAgc || clipGuardOverride);
-        ui->gain->setToolTip(clipGuardOverride
+        const bool gainOverride = m_settings.m_swAgc
+                && rtlSdrProfileAllowsGainOverride(m_settings);
+        ui->gain->setEnabled(!m_settings.m_swAgc || gainOverride);
+        ui->gain->setToolTip(gainOverride
                 ? tr("Reseed SAGC gain")
                 : tr("Reference gain (dB)"));
         ui->gain->setValue(pos);
@@ -1573,11 +1575,11 @@ void RTLSDRGui::applyGainStaircase(int pos)
 
     int gain = 0, lna = 0, mix = 0, vgaWord = 0;
     if (m_settings.m_swAgc) {
-        const bool clipGuard = rtlSdrProfileIsPeakSensor(m_settings);
-        if (clipGuard && pos >= 0 && pos < kRtlSdrAgcLadderSize) {
-            // ADS-B clip guard tracks peak headroom: the main Gain slider stays
-            // active as a controlled override/reseed of the SAGC gain. Hardware AGC stages
-            // remain under their own control because the SAGC apply path skips them.
+        const bool gainOverride = rtlSdrProfileAllowsGainOverride(m_settings);
+        if (gainOverride && pos >= 0 && pos < kRtlSdrAgcLadderSize) {
+            // ADS-B clip guard and ADS-B RSSI profiles keep the main Gain slider active as a
+            // controlled override/reseed of the SAGC gain. Hardware AGC stages remain under
+            // their own control because the SAGC apply path skips them.
             const int dist = rtlSdrEffectiveGainDist(m_settings.m_gainDistribution, true);
             const float gainDb = s_ladderPosDb(pos, dist);
             ui->gainText->setText(tr("%1 dB").arg(gainDb, 0, 'f', 2));

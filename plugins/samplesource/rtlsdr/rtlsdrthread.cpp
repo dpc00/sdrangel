@@ -2112,6 +2112,13 @@ void RTLSDRThread::updateFreqError()
 
 void RTLSDRThread::readChipRegisters()
 {
+    // Keep dagc_val fresh even when the DAGC loop changes it without a settings event.
+    // This is read once per 10 Hz chip-readback tick, independent of SAGC/DAGC state.
+    uint8_t dagc = 0;
+    if (!controlFaulted() && rtl2832ReadReg(m_dev, 3, 0x05, &dagc)) {
+        m_dagcVal.store(dagc);
+    }
+
     uint8_t block[16];
 
     // Read mode streams from register 0; 16 bytes is what the RTL2832 bridge will carry
@@ -2674,6 +2681,16 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         if (clipGuardLoop) {
             const float commandedDropDb = std::max(0.0f, currentGainDb - newGainDb);
             m_adsbClipGuard.holdOff(guardParams.holdoffSteps, commandedDropDb);
+        } else if (adsbRssiLoop) {
+            const float commandedDropDb = std::max(0.0f, currentGainDb - newGainDb);
+            if (custom.holdoffSteps > 0) {
+                m_swAgcAdsbHoldoffSteps = custom.holdoffSteps;
+                m_swAgcAdsbPendingDropSteps = 10;
+                m_swAgcAdsbPendingDropDb = commandedDropDb;
+            } else {
+                m_swAgcAdsbPendingDropSteps = 0;
+                m_swAgcAdsbPendingDropDb = 0.0f;
+            }
         }
     } else if (clipGuardLoop) {
         const float newPct = m_adsbClipGuard.apply(pct, slopeDbPerPct, clipPct, peakDb,
