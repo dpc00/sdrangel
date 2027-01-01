@@ -56,8 +56,15 @@ static const Rtl2832AgcField kRtl2832AgcFields[] =
     {"if_agc_max", "IF AGC max", "RTL2832U page 1 0x09[7:0]: maximum IF AGC output voltage, signed (-128..127).", 1, 0x09, 0, 8, true, -128, 127, 127, true},
     {"rf_agc_min", "RF AGC min", "RTL2832U page 1 0x0A[7:0]: minimum RF AGC output voltage, signed (-128..127).", 1, 0x0A, 0, 8, true, -128, 127, -128, true},
     {"rf_agc_max", "RF AGC max", "RTL2832U page 1 0x0B[7:0]: maximum RF AGC output voltage, signed (-128..127).", 1, 0x0B, 0, 8, true, -128, 127, 127, true},
-    // digital AGC enable
+    // Digital AGC enable
     {"en_dagc", "Digital AGC", "RTL2832U page 1 0x11[0]: digital AGC enable (en_dagc, datasheet default 1). Bench: sweeping 0/1 produced no observable change in dagc_val readback or SDR RMS/peak in the initial 94.7 MHz setup; the Gain-row DAGC box drives p0 0x19[5].", 1, 0x11, 0, 1, false, 0, 1, 1, true},
+    // Page 0 0x17 and 0x18: the actual DAGC gain/target controls documented by the
+    // old-dab/Realtek register notes. Bench (2027-01-01): with DAGC on, p0 0x17 moves the
+    // regulated output level (0x10 -> -12.5 dBFS, 0x13 -> -11.7 dBFS, 0x20 -> -9.3 dBFS,
+    // 0x40 -> -6.2 dBFS, 0x80 -> -3.1 dBFS at 94.7 MHz FM); with DAGC off, p0 0x18 is the
+    // static ADC gain (2->4->8 changes RMS by ~6 dB per doubling), default 0x10.
+    {"dagc_gain_on", "DAGC target (on)", "RTL2832U page 0 0x17[7:0]: DAGC target/ADC gain while DAGC is enabled (Realtek dagc_target; default 0x13). Bench: moves the regulated output level; 0x13 is the old -11.7 dBFS point.", 0, 0x17, 0, 8, false, 0, 255, 0x13, true},
+    {"dagc_gain_off", "ADC gain (DAGC off)", "RTL2832U page 0 0x18[6:0]: static ADC gain while DAGC is off (Realtek dagc_gain_set; default 0x10, 0x00..0x7f). Bench: ~6 dB per doubling; 0x10 clips on strong signals.", 0, 0x18, 0, 7, false, 0, 127, 0x10, true},
     // Undocumented DAGC target (Linux rtl2832 DVBT_DAGC_TRG_VAL, default 0x39): bench-verified
     // RW and strongly moves dagc_val readback. Stage while DAGC is off; apply by enabling DAGC.
     {"dagc_trg_val", "DVBT_DAGC_TRG_VAL", "RTL2832U page 1 0x12[7:0]: undocumented DVBT_DAGC_TRG_VAL (default 0x39, 0x5a in some tuner setups). Bench-verified RW; sweeping 0..255 moves dagc_val readback (0->0, 64->~25..29, 128->~45..52, 255->~231..247). Stage while DAGC is off before enabling it.", 1, 0x12, 0, 8, false, 0, 255, 0x39, true},
