@@ -118,6 +118,9 @@ private:
     QLabel *m_rbDagcVal = nullptr;
     QLabel *m_rbDagcDb = nullptr;
     QLabel *m_rbDagcPct = nullptr;
+    QSpinBox *m_sDagcGainOn = nullptr;
+    QComboBox *m_comboDagcSpeed = nullptr;
+    QSpinBox *m_sDagcGainOff = nullptr;
     QLabel *m_rbLnaVth = nullptr;
     QLabel *m_rbLnaVthLow = nullptr;
     QLabel *m_rbMixVth = nullptr;

@@ -1458,6 +1458,25 @@ void RTLSDRGui::displaySettings()
 		const QSignalBlocker b(m_cAgcExt);
 		m_cAgcExt->setChecked(m_settings.m_agc);
 	}
+	{
+		const QMap<QString, int> dagcMap = parseFieldString(m_settings.m_rtlAgc);
+		if (m_sDagcGainOn) {
+			const QSignalBlocker b(m_sDagcGainOn);
+			m_sDagcGainOn->setValue(qBound(1, dagcMap.value("dagc_gain_on", 0x13), 255));
+		}
+		if (m_sDagcGainOff) {
+			const QSignalBlocker b(m_sDagcGainOff);
+			m_sDagcGainOff->setValue(qBound(0, dagcMap.value("dagc_gain_off", 0x10), 127));
+		}
+		if (m_comboDagcSpeed) {
+			int speed = dagcMap.value("dagc_speed", -1);
+			if (speed < 0 && dagcMap.contains("p0_19")) {
+				speed = (dagcMap.value("p0_19") >> 3) & 3;
+			}
+			const QSignalBlocker b(m_comboDagcSpeed);
+			m_comboDagcSpeed->setCurrentIndex(qBound(0, speed < 0 ? 0 : speed, 3));
+		}
+	}
 	ui->lowSampleRate->setChecked(m_settings.m_lowSampleRate);
 	ui->offsetTuning->setChecked(m_settings.m_offsetTuning);
 	ui->biasT->setChecked(m_settings.m_biasTee);
@@ -2155,6 +2174,13 @@ void RTLSDRGui::setupRegisterPanel()
             m_settings.m_agc = false;
             if (m_cAgcExt) { const QSignalBlocker b(m_cAgcExt); m_cAgcExt->setChecked(false); }
             m_settingsKeys.append("agc");
+            const QMap<QString, int> map = parseFieldString(m_settings.m_rtlAgc);
+            if (map.contains("p0_19")) {
+                m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "p0_19", map.value("p0_19") & ~0x20);
+                m_settingsKeys.append("rtlAgc");
+            } else if (map.contains("dagc_speed")) {
+                m_settingsKeys.append("rtlAgc");
+            }
         }
         m_settings.m_swAgc = on;
         m_settings.m_agcMode = on ? RTLSDRSettings::AGC_MODE_SOFTWARE_PIN : RTLSDRSettings::AGC_MODE_OFF;
@@ -2180,8 +2206,8 @@ void RTLSDRGui::setupRegisterPanel()
     m_cAgcExt->setFixedSize(20, 20);
     m_cAgcExt->setChecked(m_settings.m_agc);
     m_cAgcExt->setToolTip(tr("Digital AGC (DAGC), RTL2832U page 0 0x19 bit 5 (rtlsdr_set_agc_mode).\n"
-                             "Bench: closed-loop digital AGC that regulated steady FM to ~-11.7 dBFS across input levels, not a fixed +18 dB boost.\n"
-                             "On pulsed ADS-B it boosts to maximum gain (dagc_val=255) and can clip peaks. Not recommended for pulsed signals."));
+                             "Regulates output level to the target in p0 0x17 (default 0x13 = -11.7 dBFS smooth signals).\n"
+                             "On pulsed ADS-B the default target saturates the loop and clips; lower the DAGC target (p0 0x17 to 0x02..0x04) in the settings dialog to tame it."));
     connect(m_cAgcExt, &ButtonSwitch::toggled, this, [this](bool on) {
         m_settings.m_agc = on;
         if (on) {
@@ -2200,6 +2226,16 @@ void RTLSDRGui::setupRegisterPanel()
         }
         m_regEditHold.restart();
         m_settingsKeys.append("agc");
+        {
+            const QMap<QString, int> map = parseFieldString(m_settings.m_rtlAgc);
+            if (map.contains("p0_19")) {
+                const int p019 = on ? (map.value("p0_19") | 0x20) : (map.value("p0_19") & ~0x20);
+                m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "p0_19", p019);
+                m_settingsKeys.append("rtlAgc");
+            } else if (map.contains("dagc_speed")) {
+                m_settingsKeys.append("rtlAgc");
+            }
+        }
         sendSettings();
     });
 
@@ -2346,7 +2382,8 @@ void RTLSDRGui::refreshDeviceCapabilities()
         m_sPdet3Gain, m_sPdet1Gain, m_sPdet2Gain, m_sPdetClock,
         m_cPdet1, m_cPdet3, m_cFilterExt,
         m_firCombo, m_firEditButton, m_comboAgcClock, m_cRfFilt,
-        m_sSwAgcTarget, m_sSwAgcTargetBox
+        m_sSwAgcTarget, m_sSwAgcTargetBox,
+        m_sDagcGainOn, m_comboDagcSpeed, m_sDagcGainOff
     };
     for (QWidget *w : rawWidgets) {
         if (w) w->setEnabled(m_rawAccess);
@@ -2744,6 +2781,61 @@ void RTLSDRGui::setupAdvancedDialog()
     m_rbTotalPct->setToolTip(tr("Percent of 99.6 dB range"));
     stageGrid->addWidget(m_rbTotalPct, 4, 5);
 
+    // ---- Digital AGC (DAGC) registers ----
+    // p0 0x17 is the actual regulated level target while DAGC is on (default 0x13 ~ -11.7 dBFS);
+    // p0 0x18 is static ADC gain while DAGC is off (default 0x10, ~6 dB per doubling); p0 0x19[4:3]
+    // is the loop speed. These were verified on the NESDR SMArt v5 on 2027-01-01.
+    QGroupBox *dagcBox = new QGroupBox(tr("Digital AGC (DAGC)"), page);
+    QFormLayout *dagcForm = new QFormLayout(dagcBox);
+    compactForm(dagcForm);
+    const QMap<QString, int> dagcFields = parseFieldString(m_settings.m_rtlAgc);
+    m_sDagcGainOn = new QSpinBox(dagcBox);
+    m_sDagcGainOn->setRange(1, 255);
+    m_sDagcGainOn->setValue(qBound(1, dagcFields.value("dagc_gain_on", 0x13), 255));
+    m_sDagcGainOn->setToolTip(tr("DAGC target/gain while DAGC is on (p0 0x17). Default 0x13 = -11.7 dBFS on steady signals; lower values regulate to a lower output level. ADS-B sweet spot 0x02..0x04 stops max-gain clipping."));
+    dagcForm->addRow(tr("DAGC target (p0 0x17)"), m_sDagcGainOn);
+    connect(m_sDagcGainOn, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_on", v);
+        m_regEditHold.restart();
+        m_settingsKeys.append("rtlAgc");
+        sendSettings(200);
+    });
+    m_comboDagcSpeed = new QComboBox(dagcBox);
+    m_comboDagcSpeed->addItem(tr("Slowest (2^-10)"), 0);
+    m_comboDagcSpeed->addItem(tr("Slow (2^-9)"), 1);
+    m_comboDagcSpeed->addItem(tr("Fast (2^-8)"), 2);
+    m_comboDagcSpeed->addItem(tr("Fastest (2^-7)"), 3);
+    int dagcSpeed = dagcFields.value("dagc_speed", -1);
+    if (dagcSpeed < 0 && dagcFields.contains("p0_19")) {
+        dagcSpeed = (dagcFields.value("p0_19") >> 3) & 3;
+    }
+    m_comboDagcSpeed->setCurrentIndex(qBound(0, dagcSpeed < 0 ? 0 : dagcSpeed, 3));
+    m_comboDagcSpeed->setToolTip(tr("DAGC loop gain/speed (p0 0x19 bits 4:3): 00 = 2^-10 slowest ... 11 = 2^-7 fastest."));
+    dagcForm->addRow(tr("DAGC speed (p0 0x19[4:3])"), m_comboDagcSpeed);
+    connect(m_comboDagcSpeed, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        const int speed = qBound(0, idx, 3);
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_speed", speed);
+        const QMap<QString, int> map = parseFieldString(m_settings.m_rtlAgc);
+        if (map.contains("p0_19")) {
+            const int p019 = (map.value("p0_19") & ~0x18) | (speed << 3);
+            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "p0_19", p019);
+        }
+        m_regEditHold.restart();
+        m_settingsKeys.append("rtlAgc");
+        sendSettings(200);
+    });
+    m_sDagcGainOff = new QSpinBox(dagcBox);
+    m_sDagcGainOff->setRange(0, 127);
+    m_sDagcGainOff->setValue(qBound(0, dagcFields.value("dagc_gain_off", 0x10), 127));
+    m_sDagcGainOff->setToolTip(tr("Static ADC gain while DAGC is off (p0 0x18, 0x00..0x7f). Default 0x10; each doubling adds about 6 dB."));
+    dagcForm->addRow(tr("ADC gain, DAGC off (p0 0x18)"), m_sDagcGainOff);
+    connect(m_sDagcGainOff, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_off", v);
+        m_regEditHold.restart();
+        m_settingsKeys.append("rtlAgc");
+        sendSettings(200);
+    });
+
     // Detector take-off gain sliders with their enable right beside them.
     QGroupBox *pdetBox = new QGroupBox(tr("Power detectors (PDET)"), page);
     QFormLayout *pdetGainForm = new QFormLayout(pdetBox);
@@ -3077,6 +3169,7 @@ void RTLSDRGui::setupAdvancedDialog()
     // ---- Page order: SAGC first, then gain controls, thresholds, PDET, clocks, filters ----
     pageLayout->addWidget(sagcBox);
     pageLayout->addWidget(stagesBox);
+    pageLayout->addWidget(dagcBox);
     pageLayout->addWidget(thresholdsBox);
     pageLayout->addWidget(pdetBox);
     pageLayout->addWidget(clockBox);
