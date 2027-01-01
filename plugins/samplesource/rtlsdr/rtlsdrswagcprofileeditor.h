@@ -53,6 +53,8 @@ public:
           m_scale(scale),
           m_sliderMin(sliderMax > sliderMin ? sliderMin : min),
           m_sliderMax(sliderMax > sliderMin ? sliderMax : max),
+          m_baseSliderMin(sliderMax > sliderMin ? sliderMin : min),
+          m_baseSliderMax(sliderMax > sliderMin ? sliderMax : max),
           m_onChange(std::move(onChange))
     {
         QHBoxLayout *layout = new QHBoxLayout(this);
@@ -110,7 +112,8 @@ public:
         const QSignalBlocker bs(m_spin);
         const QSignalBlocker bl(m_slider);
         m_spin->setValue(v);
-        m_slider->setValue(sliderPos(v));
+        recenterSliderOn(m_spin->value());
+        m_slider->setValue(sliderPos(m_spin->value()));
         m_updating = false;
     }
     void setRowEnabled(bool on) { setEnabled(on); }
@@ -125,6 +128,47 @@ public:
     }
 
 private:
+    // Place the loaded/current profile value at the middle of the slider while keeping
+    // the full backend range available in the spin box. Linear sliders get the largest
+    // symmetric span around the value within the backend limits; log sliders get the
+    // largest symmetric ratio span.
+    void recenterSliderOn(double v)
+    {
+        if (m_scale == LinearScale) {
+            if (v > m_min && v < m_max) {
+                const double half = std::min(v - m_min, m_max - v);
+                if (half > 0.0) {
+                    m_sliderMin = v - half;
+                    m_sliderMax = v + half;
+                }
+            }
+            return;
+        }
+
+        const double lo = (m_min > 0.0) ? m_min : m_baseSliderMin;
+        const double hi = m_max;
+        if (lo <= 0.0 || hi <= lo) {
+            return;
+        }
+        if (v <= 0.0) {
+            m_sliderMin = m_baseSliderMin;
+            m_sliderMax = m_baseSliderMax;
+            return;
+        }
+        const double clamped = qBound(lo, v, hi);
+        if (clamped <= lo || clamped >= hi) {
+            m_sliderMin = m_baseSliderMin;
+            m_sliderMax = m_baseSliderMax;
+            return;
+        }
+        const double dist = std::min(std::log(clamped / lo), std::log(hi / clamped));
+        if (dist > 1.0e-9) {
+            const double factor = std::exp(dist);
+            m_sliderMin = clamped / factor;
+            m_sliderMax = clamped * factor;
+        }
+    }
+
     bool hasZeroSlot() const
     {
         return (m_scale == LogScale) && (m_min <= 0.0) && (m_sliderMin > 0.0);
@@ -181,6 +225,8 @@ private:
     Scale m_scale = LinearScale;
     double m_sliderMin = 0.0;
     double m_sliderMax = 1.0;
+    double m_baseSliderMin = 0.0;
+    double m_baseSliderMax = 1.0;
     bool m_updating = false;
     QLabel *m_label = nullptr;
     QSlider *m_slider = nullptr;
