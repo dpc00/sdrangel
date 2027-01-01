@@ -21,6 +21,7 @@
 ///////////////////////////////////////////////////////////////////////////////////
 
 #include <cmath>
+#include <limits>
 #include <QDebug>
 #include <QGroupBox>
 #include <QFrame>
@@ -3128,7 +3129,8 @@ void RTLSDRGui::applyShowControls()
 
 // Actual total gain of the three stages as currently applied on the chip: live hardware-AGC
 // indices from R03 for stages in Auto, register indices for manual stages, and the VGA pin word
-// or code actually in effect. Single source for the Gain total readout.
+// or code actually in effect. DAGC contributes its readback gain only while DAGC is enabled.
+// Single source for the Gain total readout.
 float RTLSDRGui::currentTotalGainDb(bool *approx) const
 {
     if (!m_sampleSource) {
@@ -3181,8 +3183,19 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
         }
         vgaDb = r82xxIfAgcRawToGainDb(word);
     }
+    float dagcDb = 0.0f;
+    if (m_settings.m_agc) {
+        const int dagcVal = m_sampleSource->getRtlAgcDagcVal();
+        if (dagcVal < 0) {
+            approximate = true;
+        } else if (dagcVal == 0) {
+            dagcDb = -std::numeric_limits<float>::infinity();
+        } else {
+            dagcDb = 20.0f * std::log10(dagcVal / 16.0f);
+        }
+    }
     if (approx) *approx = approximate;
-    return lnaDb + mixDb + vgaDb;
+    return lnaDb + mixDb + vgaDb + dagcDb;
 }
 
 // SAGC: the device thread measures sample RMS and clipping and produces a floating-point
