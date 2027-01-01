@@ -64,7 +64,7 @@ static const Rtl2832AgcField kRtl2832AgcFields[] =
     // 0x40 -> -6.2 dBFS, 0x80 -> -3.1 dBFS at 94.7 MHz FM); with DAGC off, p0 0x18 is the
     // static ADC gain (2->4->8 changes RMS by ~6 dB per doubling), default 0x10.
     {"dagc_gain_on", "DAGC target (on)", "RTL2832U page 0 0x17[7:0]: DAGC target/ADC gain while DAGC is enabled (Realtek dagc_target; default 0x13). Bench: moves the regulated output level; 0x13 is the old -11.7 dBFS point.", 0, 0x17, 0, 8, false, 0, 255, 0x13, true},
-    {"dagc_gain_off", "ADC gain (DAGC off)", "RTL2832U page 0 0x18[6:0]: static ADC gain while DAGC is off (Realtek dagc_gain_set; default 0x10, 0x00..0x7f). Bench: ~6 dB per doubling; 0x10 clips on strong signals.", 0, 0x18, 0, 7, false, 0, 127, 0x10, true},
+    {"dagc_gain_off", "DVGA gain (DAGC off)", "RTL2832U page 0 0x18[6:0]: manual DVGA gain code while DAGC is off (Realtek dagc_gain_set; linear voltage gain = code / 16: 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB, default 0x10). Driven by the four-stage gain ladder and SAGC; also manually settable.", 0, 0x18, 0, 7, false, 0, 127, 0x10, true},
     {"dagc_speed", "DAGC speed", "RTL2832U page 0 0x19[4:3]: DAGC loop gain/speed: 0 = 2^-10 (slowest, default), 1 = 2^-9, 2 = 2^-8, 3 = 2^-7 (fastest).", 0, 0x19, 3, 2, false, 0, 3, 0, true},
     // Undocumented DAGC target (Linux rtl2832 DVBT_DAGC_TRG_VAL, default 0x39): bench-verified
     // RW and strongly moves dagc_val readback. Stage while DAGC is off; apply by enabling DAGC.

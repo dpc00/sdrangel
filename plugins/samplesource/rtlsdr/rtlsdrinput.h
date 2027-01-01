@@ -96,6 +96,7 @@ public:
     int getSwAgcDriven() const;
     int getSwAgcLnaApplied() const;
     int getSwAgcMixApplied() const;
+    int getSwAgcDvgaApplied() const;
     int getSwAgcAppliedWord() const;
     int getSwAgcOutput() const;
     float getSwAgcOutputDb() const;

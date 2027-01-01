@@ -149,11 +149,12 @@ static const float s_vgaGainDb[16] = {
     16.3f, 19.5f, 23.1f, 26.5f, 30.0f, 33.7f, 37.2f, 40.8f
 };
 
-// Total stage gain in dB for one position of the percentage-tandem main Gain ladder.
+// Total stage gain in dB for one position of the four-stage main Gain ladder.
 static inline float s_ladderPosDb(int pos, int dist)
 {
     const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
-    return s_lnaGainDb(step.lna) + s_mixGainDb(step.mix) + r82xxIfAgcRawToGainDb(step.vgaWord);
+    return s_lnaGainDb(step.lna) + s_mixGainDb(step.mix) + r82xxIfAgcRawToGainDb(step.vgaWord)
+         + rtlSdrDvgaGainDb(step.dvga);
 }
 
 // Percentage of each stage's maximum gain in dB, so all three can be compared directly.
@@ -199,6 +200,16 @@ static inline int s_vgaWordFromPercent(int pct)
 {
     const float gain = (float) qBound(0, pct, 100) * 0.01f * kRtlSdrVgaMaxDb;
     return r82xxGainDbToIfAgcRaw(gain);
+}
+static inline int s_dvgaPercent(int code)
+{
+    const float db = rtlSdrDvgaGainDb(code);
+    return qBound(0, (int) std::lround(db * 100.0 / (double) kRtlSdrDvgaMaxDb), 100);
+}
+static inline int s_dvgaCodeFromPercent(int pct)
+{
+    const float gain = (float) qBound(0, pct, 100) * 0.01f * kRtlSdrDvgaMaxDb;
+    return rtlSdrDvgaNearestCode(gain);
 }
 // Fallback for non-R820T tuners: the stock gain value maps through librtlsdr's interleaved
 // step loop, with the VGA fixed at code 8 (16.3 dB).
@@ -1283,6 +1294,19 @@ void RTLSDRGui::displayGains()
             const int driven = m_sampleSource->getSwAgcDriven();
             if (driven >= kR82xxIfAgcRawMin) vgaWord = driven;
         }
+        int dvgaCode = kRtlSdrDvgaUnityCode;
+        {
+            const int dagcOffIdx = rtlAgcFieldIndex("dagc_gain_off");
+            const int live = (dagcOffIdx >= 0 && m_sampleSource)
+                    ? m_sampleSource->getRtlAgcField(dagcOffIdx) : -1;
+            if (live >= kRtlSdrDvgaMinCode && live <= kRtlSdrDvgaMaxCode) {
+                dvgaCode = live;
+            } else {
+                dvgaCode = parseFieldString(m_settings.m_rtlAgc)
+                        .value(QStringLiteral("dagc_gain_off"), kRtlSdrDvgaUnityCode);
+            }
+            if (m_settings.m_agc) dvgaCode = kRtlSdrDvgaUnityCode; // DAGC loop owns DVGA
+        }
         float lnaDb = s_lnaGainDb(qBound(0, lna, 15));
         float mixDb = s_mixGainDb(qBound(0, mix, 15));
         bool approx = false;
@@ -1315,7 +1339,8 @@ void RTLSDRGui::displayGains()
                 else if (pMix > -90000) mixDb = pMix / 10.0f; else approx = true;
             }
         }
-        const float totalDb = lnaDb + mixDb + r82xxIfAgcRawToGainDb(vgaWord);
+        const float totalDb = lnaDb + mixDb + r82xxIfAgcRawToGainDb(vgaWord)
+                + rtlSdrDvgaGainDb(dvgaCode);
         // Slider position from the same dB total shown in gainText, so the slider, gain text and
         // the dialog's stage readback agree (also when hardware AGC owns LNA/MIX).
         const int pos = qBound(0, (int) std::lround(totalDb / kRtlSdrAgcLadderStepDb),
@@ -1619,6 +1644,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
     lna = step.lna;
     mix = step.mix;
     vgaWord = step.vgaWord;
+    const int dvgaCode = step.dvga;
     gain = rtlSdrAgcLadderGainTenths(pos);
     {
         const QSignalBlocker b1(m_dLnaGain);
@@ -1646,9 +1672,10 @@ void RTLSDRGui::applyGainStaircase(int pos)
     m_settingsKeys.append("mixGainMode");
     if (!m_settings.m_swAgc)
     {
-        // Manual mode: the main Gain slider also drives the VGA pin word in tandem.
+        // Manual mode: the main Gain slider also drives the VGA pin word and DVGA code in tandem.
         m_settings.m_vgaMode = true;
         m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, vgaWord);
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_off", dvgaCode);
         if (m_dVgaCode) {
             const QSignalBlocker b(m_dVgaCode);
             m_dVgaCode->setRange(0, 100);
@@ -2660,7 +2687,7 @@ void RTLSDRGui::setupAdvancedDialog()
     m_comboGainDistribution->addItem(tr("VGA > MIX > LNA (max headroom)"));
     m_comboGainDistribution->setCurrentIndex(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
             m_settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
-    m_comboGainDistribution->setToolTip(tr("LNA/MIX/VGA gain split"));
+    m_comboGainDistribution->setToolTip(tr("LNA/MIX/VGA/DVGA gain split. Equal plans include the DVGA stage; front-end caps and priority plans put DVGA after VGA."));
     connect(m_comboGainDistribution, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_gainDistribution = idx;
         m_settingsKeys.append("gainDistribution");
@@ -2728,13 +2755,22 @@ void RTLSDRGui::setupAdvancedDialog()
     stageRow(2, tr("VGA"), &m_dVgaCode, s_vgaPercent(pinWordFromSettings(m_settings.m_rtlAgc)),
              nullptr, false, QString(), &m_rbVgaVal, &m_rbVgaDb, &m_rbVgaPct,
              tr("VGA gain"));
+    {
+        const int dvgaInit = qBound(kRtlSdrDvgaMinCode,
+                parseFieldString(m_settings.m_rtlAgc).value(QStringLiteral("dagc_gain_off"),
+                                                             kRtlSdrDvgaUnityCode),
+                kRtlSdrDvgaMaxCode);
+        stageRow(3, tr("DVGA"), &m_dDvga, s_dvgaPercent(dvgaInit),
+                 nullptr, false, QString(), &m_rbDvgaVal, &m_rbDvgaDb, &m_rbDvgaPct,
+                 tr("DVGA gain (RTL2832U page 0 0x18, DAGC off): code 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB."));
+    }
     // DAGC (dagc_val readback): RTL2832U page 3 0x05[7:0] (Linux regmap DVBT_DAGC_VAL) is
     // read-only. Datasheet Table 10: linear voltage gain = dagc_val / 16; dB = 20 log10(dagc_val / 16).
     // The documented DAGC enable is en_dagc page 1 0x11[0]; the Gain-row D button drives page 0
     // 0x19[5] via rtlsdr_set_agc_mode(). The undocumented target DVBT_DAGC_TRG_VAL (page 1
     // 0x12[7:0]) is staged with DAGC off and applied when DAGC is enabled; while DAGC is on the
     // loop owns dagc_val. Keep the knob readback-only until that write path is verified.
-    stageRow(3, tr("DAGC"), &m_dDagc, 0,
+    stageRow(4, tr("DAGC"), &m_dDagc, 0,
              nullptr, false, QString(), &m_rbDagcVal, &m_rbDagcDb, &m_rbDagcPct,
              tr("dagc_val (DVBT_DAGC_VAL, RTL2832U page 3 0x05[7:0], read-only): linear voltage gain = dagc_val / 16, "
                 "dB = 20 log10(dagc_val / 16). Readback only; DVBT_DAGC_TRG_VAL write path not implemented yet."),
@@ -2766,26 +2802,34 @@ void RTLSDRGui::setupAdvancedDialog()
         m_settingsKeys.append("rtlAgc");
         sendSettings(200);
     });
+    connect(m_dDvga, &QDial::valueChanged, this, [this](int v) {
+        const int code = s_dvgaCodeFromPercent(v);
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, QStringLiteral("dagc_gain_off"), code);
+        m_regEditHold.restart();
+        m_settingsKeys.append("rtlAgc");
+        sendSettings(200);
+    });
     stagesLayout->addLayout(stageGrid);
 
     QLabel *totalLbl = new QLabel(tr("Total"), stagesBox);
     totalLbl->setFixedWidth(40);
-    totalLbl->setToolTip(tr("Estimated LNA+MIX+VGA gain"));
-    stageGrid->addWidget(totalLbl, 4, 0);
+    totalLbl->setToolTip(tr("Estimated LNA+MIX+VGA+DVGA gain"));
+    stageGrid->addWidget(totalLbl, 5, 0);
     m_rbTotal = makeCell(stagesBox);
     m_rbTotal->setFixedWidth(68);
-    m_rbTotal->setToolTip(tr("Estimated LNA+MIX+VGA gain"));
-    stageGrid->addWidget(m_rbTotal, 4, 4);
+    m_rbTotal->setToolTip(tr("Estimated LNA+MIX+VGA+DVGA gain"));
+    stageGrid->addWidget(m_rbTotal, 5, 4);
     m_rbTotalPct = makeCell(stagesBox);
     m_rbTotalPct->setFixedWidth(44);
-    m_rbTotalPct->setToolTip(tr("Percent of 99.6 dB range"));
-    stageGrid->addWidget(m_rbTotalPct, 4, 5);
+    m_rbTotalPct->setToolTip(tr("Percent of 117.59 dB range"));
+    stageGrid->addWidget(m_rbTotalPct, 5, 5);
 
-    // ---- Digital AGC (DAGC) registers ----
-    // p0 0x17 is the actual regulated level target while DAGC is on (default 0x13 ~ -11.7 dBFS);
-    // p0 0x18 is static ADC gain while DAGC is off (default 0x10, ~6 dB per doubling); p0 0x19[4:3]
-    // is the loop speed. These were verified on the NESDR SMArt v5 on 2027-01-01.
-    QGroupBox *dagcBox = new QGroupBox(tr("Digital AGC (DAGC)"), page);
+    // ---- DVGA and Digital AGC (DAGC) registers ----
+    // p0 0x18 is the manual DVGA gain code while DAGC is off (linear voltage gain = code / 16:
+    // 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB); p0 0x17 is the regulated level target while
+    // DAGC is on (default 0x13 ~ -11.7 dBFS); p0 0x19[4:3] is the loop speed. Verified on the
+    // NESDR SMArt v5 on 2027-01-01.
+    QGroupBox *dagcBox = new QGroupBox(tr("DVGA / Digital AGC (DAGC)"), page);
     QFormLayout *dagcForm = new QFormLayout(dagcBox);
     compactForm(dagcForm);
     const QMap<QString, int> dagcFields = parseFieldString(m_settings.m_rtlAgc);
@@ -2827,8 +2871,8 @@ void RTLSDRGui::setupAdvancedDialog()
     m_sDagcGainOff = new QSpinBox(dagcBox);
     m_sDagcGainOff->setRange(0, 127);
     m_sDagcGainOff->setValue(qBound(0, dagcFields.value("dagc_gain_off", 0x10), 127));
-    m_sDagcGainOff->setToolTip(tr("Static ADC gain while DAGC is off (p0 0x18, 0x00..0x7f). Default 0x10; each doubling adds about 6 dB."));
-    dagcForm->addRow(tr("ADC gain, DAGC off (p0 0x18)"), m_sDagcGainOff);
+    m_sDagcGainOff->setToolTip(tr("Manual DVGA gain while DAGC is off (p0 0x18, code 1..127): code / 16 linear voltage gain, so 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB. Also driven by the Gain slider and SAGC ladder."));
+    dagcForm->addRow(tr("DVGA gain, DAGC off (p0 0x18)"), m_sDagcGainOff);
     connect(m_sDagcGainOff, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
         m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_off", v);
         m_regEditHold.restart();
@@ -3277,6 +3321,7 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
         vgaDb = r82xxIfAgcRawToGainDb(word);
     }
     float dagcDb = 0.0f;
+    float dvgaDb = 0.0f;
     if (m_settings.m_agc) {
         const int dagcVal = m_sampleSource->getRtlAgcDagcVal();
         if (dagcVal < 0) {
@@ -3286,17 +3331,25 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
         } else {
             dagcDb = 20.0f * std::log10(dagcVal / 16.0f);
         }
+    } else {
+        int code = -1;
+        const int dagcOffIdx = rtlAgcFieldIndex("dagc_gain_off");
+        if (dagcOffIdx >= 0) code = m_sampleSource->getRtlAgcField(dagcOffIdx);
+        if (code < kRtlSdrDvgaMinCode || code > kRtlSdrDvgaMaxCode) {
+            code = parseFieldString(m_settings.m_rtlAgc).value(QStringLiteral("dagc_gain_off"),
+                                                               kRtlSdrDvgaUnityCode);
+        }
+        dvgaDb = rtlSdrDvgaGainDb(code);
     }
     if (approx) *approx = approximate;
-    return lnaDb + mixDb + vgaDb + dagcDb;
+    return lnaDb + mixDb + vgaDb + dagcDb + dvgaDb;
 }
 
 // SAGC: the device thread measures sample RMS and clipping and produces a floating-point
-// reference gain output in dB. While active it follows the stage-ordered ladder (LNA first,
-// then MIX, then VGA), so normal AGC/backoff moves above 49.6 dB reference act in the
-// continuous VGA pin word with the front end at maximum. When off, the last applied stages
-// are frozen as the manual setting. This slot only displays the output and verified word;
-// it does not run the control loop.
+// reference gain output in dB. While active it follows the shared four-stage ladder (LNA,
+// MIX, VGA, DVGA) with the selected distribution plan. When off, the last applied stages
+// are frozen as the manual setting. This slot only displays the output and verified word; it
+// does not run the control loop.
 void RTLSDRGui::updateSwAgcReadback()
 {
     if (!m_rbSwAgc) return;
@@ -3306,7 +3359,7 @@ void RTLSDRGui::updateSwAgcReadback()
         return;
     }
     // "SAGC output" is the loop's floating-point gain request on the 0-100% ladder
-    // (100% = 99.6 dB). This is the loop's intent, not the delivered stage total (that is the
+    // (100% = 117.59 dB). This is the loop's intent, not the delivered stage total (that is the
     // "Gain total" row); a mismatch between the two is the
     // diagnostic that SAGC's intent is not being delivered (e.g. hardware AGC owns a stage).
     {
@@ -3811,6 +3864,28 @@ void RTLSDRGui::updateRegisterReadback()
         if (m_dVgaCode) m_dVgaCode->setEnabled(m_rawAccess && !m_settings.m_swAgc);
     }
 
+    // DVGA row: RTL2832U page 0 0x18 (DAGC off). The thread's live field cache is updated by
+    // both manual writes and the SAGC ladder, so this shows the applied DVGA code.
+    {
+        const int dagcOffIdx = rtlAgcFieldIndex("dagc_gain_off");
+        int code = (dagcOffIdx >= 0 && m_sampleSource)
+                ? m_sampleSource->getRtlAgcField(dagcOffIdx) : -1;
+        if (code < kRtlSdrDvgaMinCode || code > kRtlSdrDvgaMaxCode) {
+            code = parseFieldString(m_settings.m_rtlAgc).value(QStringLiteral("dagc_gain_off"),
+                                                               kRtlSdrDvgaUnityCode);
+            code = qBound(kRtlSdrDvgaMinCode, code, kRtlSdrDvgaMaxCode);
+        }
+        if (followChip && m_dDvga) {
+            const QSignalBlocker b(m_dDvga);
+            m_dDvga->setValue(s_dvgaPercent(code));
+        }
+        setStageReadback(m_rbDvgaVal, m_rbDvgaDb, m_rbDvgaPct,
+            QString::number(code),
+            QString::number(rtlSdrDvgaGainDb(code), 'f', 2) + QStringLiteral(" dB"),
+            QString::number(s_dvgaPercent(code)) + QStringLiteral("%"));
+        if (m_dDvga) m_dDvga->setEnabled(m_rawAccess && !m_settings.m_swAgc && !m_settings.m_agc);
+    }
+
     // DGA row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Datasheet Table 10:
     // linear voltage gain = dagc_val / 16, so dB = 20 log10(dagc_val / 16); 0 = no gain.
     {
@@ -3842,7 +3917,7 @@ void RTLSDRGui::updateRegisterReadback()
             m_rbTotal->setText(tr("%1%2 dB").arg(approximate ? QStringLiteral("~") : QString())
                                            .arg(totalDb, 0, 'f', 2));
             if (m_rbTotalPct) {
-                const int pct = qBound(0, (int) std::lround(qMax(0.0f, totalDb) * 100.0f / 99.6f), 100);
+                const int pct = qBound(0, (int) std::lround(qMax(0.0f, totalDb) * 100.0f / kRtlSdrAgcMaxDb), 100);
                 m_rbTotalPct->setText(QString::number(pct) + QStringLiteral("%"));
             }
         }

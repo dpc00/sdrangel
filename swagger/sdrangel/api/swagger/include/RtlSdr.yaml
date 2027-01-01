@@ -22,12 +22,13 @@ RtlSdrSettings:
     gain:
       type: integer
       description: >
-        Composite tuner gain in tenths of a dB, so 496 means 49.6 dB. Only the discrete values
-        the tuner supports can be used; they are listed in the gains field of RtlSdrReport,
-        which must be read from the device report before setting this. Writing gain selects
-        the LNA and mixer indices with the driver's interleaved step table, sets both to manual
-        and fixes the VGA code at 8 (50%); it is the same mapping as the Normal-view gain
-        slider. For direct stage control use lnaGain, mixGain and vgaCode instead.
+        Composite gain on the legacy stock 0..496 scale mapped linearly onto the four-stage
+        ladder: 496 corresponds to the original 99.60 dB range and the extended ladder
+        continues at the same slope to 586 = 117.59 dB (LNA 33.5 + MIX 16.1 + VGA 50 +
+        DVGA 17.99 dB). Writing gain translates through the selected gainDistribution plan
+        into lnaGain, mixGain, the VGA pin word and the DVGA code (rtlAgc dagc_gain_off);
+        it is the same mapping as the Normal-view gain slider. For direct stage control use
+        lnaGain, mixGain, vgaCode and rtlAgc instead.
     loPpmCorrection:
       type: integer
       description: "Local-oscillator correction in parts per million."
@@ -108,7 +109,9 @@ RtlSdrSettings:
         7 LNA then MIX then VGA (max sensitivity), 8 LNA then VGA then MIX,
         9 MIX then LNA then VGA, 10 MIX then VGA then LNA, 11 VGA then LNA then MIX,
         12 VGA then MIX then LNA (max front-end headroom). Total gain remains the SAGC/manual
-        target; only the split across the three stages changes.
+        target (up to 117.59 dB); the split across LNA, MIX, VGA and the RTL2832U DVGA changes.
+        Equal percentage, equal dB and equal step index include the DVGA stage; front-end caps
+        and priority plans place DVGA after VGA.
       minimum: 0
       maximum: 12
     agcMode:

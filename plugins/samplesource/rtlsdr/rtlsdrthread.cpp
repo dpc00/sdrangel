@@ -2463,11 +2463,29 @@ bool RTLSDRThread::swAgcApplyValueFast(int val)
     return true;
 }
 
-bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, bool live)
+bool RTLSDRThread::swAgcApplyStages(int lna, int mix, int val, int dvga, bool live)
 {
     if (m_directSamplingActive.load()) {
         return false;
     }
+
+    // The DAGC loop must be off for the manual DVGA code (p0 0x18) to take effect.
+    // SAGC is mutually exclusive with DAGC, so p0 0x19[5] is already clear here.
+    const int dvgaSafe = qBound(kRtlSdrDvgaMinCode, dvga, kRtlSdrDvgaMaxCode);
+    const bool dvgaChanged = !live || (dvgaSafe != m_swAgcDvgaApplied.load());
+
+    if (dvgaChanged) {
+        if (!rtl2832WriteReg(m_dev, 0, 0x18, (uint8_t) dvgaSafe)) {
+            return false;
+        }
+        m_swAgcDvgaApplied.store(dvgaSafe);
+        for (int f = 0; f < kRtl2832AgcFieldCount; f++) {
+            if (QString::fromLatin1(kRtl2832AgcFields[f].key) == QLatin1String("dagc_gain_off")) {
+                m_rtlAgcVal[f].store(dvgaSafe);
+            }
+        }
+    }
+
     // The SAGC loop drives the VGA word on almost every step; reading the whole R82xx block
     // and rewriting LNA/MIX on each step multiplied USB control transfers and made the I2C
     // bridge fail under load. Only touch the front-end registers when their indices actually
@@ -2545,6 +2563,13 @@ bool RTLSDRThread::swAgcStart()
     if (wordCur < kR82xxIfAgcRawMin || wordCur > kR82xxIfAgcRawMax) {
         wordCur = r82xxClampIfAgcRaw(m_swAgcValue.load());
     }
+    int dvgaCur = kRtlSdrDvgaUnityCode;
+    {
+        uint8_t d = 0;
+        if (rtl2832ReadReg(m_dev, 0, 0x18, &d)) {
+            dvgaCur = qBound(kRtlSdrDvgaMinCode, (int) (d & 0x7f), kRtlSdrDvgaMaxCode);
+        }
+    }
     // Start exactly at the current hardware stages so enabling SAGC (any profile) does not
     // jump the gain. For a stage in hardware Auto the low nibble of R05/R07 is the stale
     // manual field, not the gain the chip is using: take the live R03 index instead so the
@@ -2554,6 +2579,7 @@ bool RTLSDRThread::swAgcStart()
     if (lnaAutoMode && r3LnaIdx >= 0) startLna = qBound(0, r3LnaIdx, kRtlSdrGainMaxLnaIndex);
     if (mixAutoMode && r3MixIdx >= 0) startMix = qBound(0, r3MixIdx, 15);
     int startWord = wordCur;
+    int startDvga = dvgaCur;
 
     // On reopen/reload resume from the saved floating overall gain, not from the raw
     // VAGC word. The loop then continues to track/refine from there. Do not resume a saved
@@ -2568,12 +2594,13 @@ bool RTLSDRThread::swAgcStart()
         startLna = step.lna;
         startMix = step.mix;
         startWord = r82xxClampIfAgcRaw(step.vgaWord);
+        startDvga = step.dvga;
     }
     m_swAgcStartGainDb = -1.0f;
 
     // Apply the starting stages (unless a hardware AGC owns LNA or MIX), then connect the
     // R820T VAGC pin (R0C[4]=1).
-    if (!swAgcApplyStages(startLna, startMix, startWord)) {
+    if (!swAgcApplyStages(startLna, startMix, startWord, startDvga)) {
         qWarning("RTLSDRThread::swAgcStart: could not write starting gain stages");
         return false;
     }
@@ -2583,9 +2610,10 @@ bool RTLSDRThread::swAgcStart()
     }
 
     m_swAgcGainDb.store(rtlsdrLnaGainDb(startLna) + rtlsdrMixGainDb(startMix)
-                        + r82xxIfAgcRawToGainDb(startWord));
+                        + r82xxIfAgcRawToGainDb(startWord) + rtlSdrDvgaGainDb(startDvga));
     m_swAgcLnaTarget.store(startLna);
     m_swAgcMixTarget.store(startMix);
+    m_swAgcDvgaTarget.store(startDvga);
     m_swAgcLnaApplied.store(startLna);
     m_swAgcMixApplied.store(startMix);
     m_swAgcValue.store(startWord);
@@ -2609,6 +2637,7 @@ bool RTLSDRThread::swAgcStart()
 void RTLSDRThread::swAgcStop(bool /*vgaMode*/)
 {
     m_swAgcActive.store(false);
+    m_swAgcDvgaApplied.store(-1);
     m_adsbRssiResetRequested.store(true);
     m_centerTimer.stop();
     m_swAgcDriven.store(-99999);
@@ -2783,6 +2812,7 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     int mix = 0;
     int vgaWord = 0;
     float intendedTotalDb = newGainDb;
+    int dvga = kRtlSdrDvgaUnityCode;
 
     // Stages in hardware Auto are owned by the chip AGC, not by SAGC (swAgcApplyStages skips
     // them). Their actual gain comes from the live R03 indices (kept fresh by the readback
@@ -2800,8 +2830,8 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         lna = step.lna;
         mix = step.mix;
         vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
-        intendedTotalDb = rtlsdrLnaGainDb(lna) + rtlsdrMixGainDb(mix)
-                        + r82xxIfAgcRawToGainDb(vgaWord);
+        dvga = step.dvga;
+        intendedTotalDb = (float) step.totalTenths / 10.0f;
     } else {
         const int hwLnaIdx = r03 >= 0 ? qBound(0, r03 & 0x0f, 15) : 0;
         const int hwMixIdx = r03 >= 0 ? qBound(0, (r03 >> 4) & 0x0f, 15) : 0;
@@ -2809,19 +2839,21 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
         // still owned by SAGC using the selected distribution plan instead of re-splitting
         // the remainder equally by percentage. That old branch made toggling one hardware AGC
         // checkbox massively rewrite the other manual stage even when the SAGC target had not
-        // changed.
+        // changed. The allocator includes the DVGA stage and trims it (including negative
+        // attenuation) when fixed hardware-owned stages exceed the requested total.
         const RtlSdrGainStep step = rtlSdrGainStepForDbLocked(
                 newGainDb, gainDist, lnaHwOwned, hwLnaIdx, mixHwOwned, hwMixIdx);
         lna = lnaHwOwned ? hwLnaIdx : step.lna;
         mix = mixHwOwned ? hwMixIdx : step.mix;
         vgaWord = r82xxClampIfAgcRaw(step.vgaWord);
-        intendedTotalDb = rtlsdrLnaGainDb(lna) + rtlsdrMixGainDb(mix)
-                        + r82xxIfAgcRawToGainDb(vgaWord);
+        dvga = step.dvga;
+        intendedTotalDb = (float) step.totalTenths / 10.0f;
     }
     m_swAgcGainDb.store(intendedTotalDb);
 
     m_swAgcLnaTarget.store(lna);
     m_swAgcMixTarget.store(mix);
+    m_swAgcDvgaTarget.store(dvga);
     m_swAgcValue.store(vgaWord);
 
     // This runs inside the librtlsdr callback (the libusb event thread); USB control transfers
@@ -2831,7 +2863,8 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
     // applied values are left unchanged so the next step retries instead of losing it.
     const bool stageChanged = (lna != m_swAgcLnaApplied.load())
                            || (mix != m_swAgcMixApplied.load())
-                           || (vgaWord != m_swAgcApplied.load());
+                           || (vgaWord != m_swAgcApplied.load())
+                           || (dvga != m_swAgcDvgaApplied.load());
     if (m_swAgcActive.load() && !m_stopping.load() && !controlFaulted() && stageChanged
             && !m_swAgcApplyPending.exchange(true)) {
         QMetaObject::invokeMethod(m_controlContext, [this]() {
@@ -2843,8 +2876,10 @@ void RTLSDRThread::swAgcStep(float rmsDb, float clipPct, float peakDb)
             const int l = m_swAgcLnaTarget.load();
             const int m = m_swAgcMixTarget.load();
             const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
-            if (l != m_swAgcLnaApplied.load() || m != m_swAgcMixApplied.load() || w != m_swAgcApplied.load()) {
-                if (swAgcApplyStages(l, m, w, true)) {
+            const int d = m_swAgcDvgaTarget.load();
+            if (l != m_swAgcLnaApplied.load() || m != m_swAgcMixApplied.load()
+                    || w != m_swAgcApplied.load() || d != m_swAgcDvgaApplied.load()) {
+                if (swAgcApplyStages(l, m, w, d, true)) {
                     m_rawControlErrors.store(0);
                     m_swAgcLnaApplied.store(l);
                     m_swAgcMixApplied.store(m);
@@ -4004,6 +4039,10 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                 || key == QLatin1String("if_agc_man_lo")) {
                 continue;
             }
+            // SAGC owns the manual DVGA code (p0 0x18) while the loop is starting or running.
+            if (key == QLatin1String("dagc_gain_off") && loopOwnsIfAgc) {
+                continue;
+            }
             if (!newMap.contains(key)) continue;
             const int want = qBound(sp.minVal, newMap.value(key), sp.maxVal);
             if (!force && oldMap.contains(key) && oldMap.value(key) == want) continue;
@@ -4225,8 +4264,9 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                 if (tunerReinitialized) {
                     const int l = m_swAgcLnaTarget.load();
                     const int m = m_swAgcMixTarget.load();
+                    const int d = m_swAgcDvgaTarget.load();
                     const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
-                    if (swAgcApplyStages(l, m, w, false)) {
+                    if (swAgcApplyStages(l, m, w, d, false)) {
                         m_swAgcLnaApplied.store(l);
                         m_swAgcMixApplied.store(m);
                         m_swAgcApplied.store(w);
@@ -4293,8 +4333,9 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
             && (settingsKeys.contains("lnaGainMode") || settingsKeys.contains("mixGainMode") || force)) {
         const int l = m_swAgcLnaTarget.load();
         const int m = m_swAgcMixTarget.load();
+        const int d = m_swAgcDvgaTarget.load();
         const int w = r82xxClampIfAgcRaw(m_swAgcValue.load());
-        if (swAgcApplyStages(l, m, w, false)) {
+        if (swAgcApplyStages(l, m, w, d, false)) {
             m_rawControlErrors.store(0);
             m_swAgcLnaApplied.store(l);
             m_swAgcMixApplied.store(m);

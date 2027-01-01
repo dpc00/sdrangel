@@ -319,3 +319,32 @@ replug required), so they must only be tested stopped/offline with a power-cycle
 path. AAGC is therefore an experimental DVB-T-era hardware loop, not the working SDR AGC;
 its IF pin could still be used as an alternative VAGC control if the missing target/loop
 configuration is eventually characterised.
+
+## DVGA as the fourth gain-ladder stage (2027-01-01)
+
+Bench probing showed that `p0 0x18` is the manual DVGA gain while the DAGC loop is off,
+with linear voltage gain `code / 16` (`16 = 0 dB`, `1 = -24.08 dB`, `127 = +17.99 dB`).
+It is now the fourth stage of the shared gain ladder:
+
+- Total span is **117.5937 dB** = LNA 33.5 + MIX 16.1 + VGA 50.0 + DVGA 17.9937 dB,
+  in 0.01 dB steps (positions `0..11759`).
+- **Equal percentage**, **Equal dB share** and **Equal step index** allocate a DVGA share
+  alongside LNA/MIX; the VGA pin word still supplies the exact dB remainder.
+- **Front-end cap** modes put DVGA after VGA; the six **priority** modes fill the listed
+  LNA/MIX/VGA order first and use DVGA last, so existing priority behaviour below 99.6 dB
+  is unchanged and DVGA adds the extra 18 dB above it.
+- The manual Gain slider and the WebAPI `gain` key drive LNA, MIX, VGA and
+  `rtlAgc.dagc_gain_off` together. The legacy 0..496 gain scale still reaches the old
+  99.6 dB point; the extended range continues at the same slope to **586 = 117.59 dB**.
+- SAGC uses the ladder's DVGA code directly. When hardware-auto LNA/MIX stages already
+  exceed the requested total, the VGA rail is absorbed by DVGA residual trim, including
+  negative DVGA attenuation down to code 1. Stopping SAGC freezes the applied DVGA code
+  into `dagc_gain_off`.
+- Offline allocator sweep at 0, 10, 34, 68.27, 99.6, 108 and 117.59 dB across all 12
+  explicit distribution plans matched the target within 0.17 dB worst case (priority
+  quantisation) and 0.01 dB for the equal/cap plans after the front-end minimum bump.
+- Live check through `sdrangelsrv` and the Web API on the NESDR SMArt v5: all 12 explicit
+  plans match the offline table at gain 340 (68.27 dB), 496 (99.60 dB) and 586 (117.59 dB),
+  including `rtlAgc.dagc_gain_off` and the VGA pin word. SAGC profile 0 (FM, -12 dBFS
+  target) held 94.7 MHz at -12.0 dBFS and froze the applied DVGA code 38 (+7.5 dB) on
+  stop; with hardware-auto LNA/MIX it held -11.2 dBFS and froze DVGA code 19 (+1.5 dB).

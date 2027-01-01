@@ -90,6 +90,7 @@ private:
     QDial *m_dLnaGain = nullptr;
     QDial *m_dMixGain = nullptr;
     QDial *m_dVgaCode = nullptr;
+    QDial *m_dDvga = nullptr;
     QDial *m_dDagc = nullptr;
     QSlider *m_sLnaVthHigh = nullptr;
     QSlider *m_sLnaVthLow = nullptr;
@@ -115,6 +116,9 @@ private:
     QLabel *m_rbVgaVal = nullptr;
     QLabel *m_rbVgaDb = nullptr;
     QLabel *m_rbVgaPct = nullptr;
+    QLabel *m_rbDvgaVal = nullptr;
+    QLabel *m_rbDvgaDb = nullptr;
+    QLabel *m_rbDvgaPct = nullptr;
     QLabel *m_rbDagcVal = nullptr;
     QLabel *m_rbDagcDb = nullptr;
     QLabel *m_rbDagcPct = nullptr;

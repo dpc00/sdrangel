@@ -134,6 +134,7 @@ public:
     int swAgcDriven() const { return m_swAgcDriven.load(); }
     int swAgcLnaApplied() const { return m_swAgcLnaApplied.load(); }
     int swAgcMixApplied() const { return m_swAgcMixApplied.load(); }
+    int swAgcDvgaApplied() const { return m_swAgcDvgaApplied.load(); }
     int swAgcAppliedWord() const { return m_swAgcApplied.load(); }
     bool swAgcActive() const { return m_swAgcActive.load(); }
     void requestSwAgcGainOverride(float gainDb);
@@ -283,7 +284,7 @@ private:
     void swAgcStop(bool vgaMode);
     bool swAgcApplyValue(int val);
     bool swAgcApplyValueFast(int val);
-    bool swAgcApplyStages(int lna, int mix, int val, bool live = false);
+    bool swAgcApplyStages(int lna, int mix, int val, int dvga, bool live = false);
     void swAgcStep(float rmsDb, float clipPct, float peakDb);
     RtlSdrAdsbClipGuard m_adsbClipGuard;
     RtlSdrAdsbRssiEstimator m_adsbRssiEstimator;
@@ -410,6 +411,8 @@ private:
     std::atomic<int> m_swAgcMixTarget{0};
     std::atomic<int> m_swAgcLnaApplied{-1};
     std::atomic<int> m_swAgcMixApplied{-1};
+    std::atomic<int> m_swAgcDvgaTarget{16};
+    std::atomic<int> m_swAgcDvgaApplied{-1};
     std::atomic<int> m_swAgcTargetTenths{-100}; // target in tenths of dBFS (-600..0)
     std::atomic<int> m_swAgcProfile{0};
     // Custom SAGC profile parameters (m_swAgcProfile == SWAGC_PROFILE_CUSTOM), parsed on the

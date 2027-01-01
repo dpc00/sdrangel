@@ -782,6 +782,7 @@ static void rtlsdrFreezeSwAgcStages(
         QStringList *changedKeys,
         int appliedLna,
         int appliedMix,
+        int appliedDvga,
         int appliedWord);
 static void rtlsdrKeepSwAgcStageOwnership(
         RTLSDRSettings& settings,
@@ -805,7 +806,8 @@ bool RTLSDRInput::applySettings(const RTLSDRSettings& settingsIn, const QList<QS
         // Turning SAGC off must freeze the last stages the loop applied, not revert to old
         // manual positions; while SAGC owns the stages raw stage edits are ignored.
         rtlsdrFreezeSwAgcStages(settings, m_settings, settingsKeys, &fallbackKeys,
-                getSwAgcLnaApplied(), getSwAgcMixApplied(), getSwAgcAppliedWord());
+                getSwAgcLnaApplied(), getSwAgcMixApplied(), getSwAgcDvgaApplied(),
+                getSwAgcAppliedWord());
         rtlsdrKeepSwAgcStageOwnership(settings, m_settings, settingsKeys);
     }
 
@@ -1130,6 +1132,7 @@ static void rtlsdrFreezeSwAgcStages(
         QStringList *changedKeys,
         int appliedLna,
         int appliedMix,
+        int appliedDvga,
         int appliedWord)
 {
     const bool wasOn = previous.m_swAgc && !previous.m_agc;
@@ -1153,8 +1156,19 @@ static void rtlsdrFreezeSwAgcStages(
         }
     }
     if (!requestedKeys.contains(QStringLiteral("rtlAgc"))) {
+        bool rtlAgcChanged = false;
         if (appliedWord >= kR82xxIfAgcRawMin && appliedWord <= kR82xxIfAgcRawMax) {
             settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, appliedWord);
+            rtlAgcChanged = true;
+        }
+        // The DVGA manual code (p0 0x18, 1..127) is also driven by SAGC; keep the last
+        // applied code in the settings when the loop releases it.
+        if (appliedDvga >= 1 && appliedDvga <= 127) {
+            settings.m_rtlAgc = fieldStringSet(settings.m_rtlAgc,
+                    QStringLiteral("dagc_gain_off"), appliedDvga);
+            rtlAgcChanged = true;
+        }
+        if (rtlAgcChanged) {
             mark(QStringLiteral("rtlAgc"));
         }
     }
@@ -1312,8 +1326,8 @@ int RTLSDRInput::webapiSettingsPutPatch(
     const bool rawOk = hasRawRegisterAccess();
     // The stock `gain` key is the composite tuner gain used by MCP tune_gain and older API
     // clients. With raw register access translate it into the explicit stage fields so it
-    // reaches the chip and the response shows the resulting LNA, mixer and VGA values. With
-    // stock librtlsdr apply settings.m_gain directly through the standard tuner gain API.
+    // reaches the chip and the response shows the resulting LNA, mixer, VGA and DVGA values.
+    // With stock librtlsdr apply settings.m_gain directly through the standard tuner gain API.
     if (keys.contains("gain"))
     {
         if (rawOk) {
@@ -1328,15 +1342,20 @@ int RTLSDRInput::webapiSettingsPutPatch(
                     requestSwAgcGainOverride((float) pos * kRtlSdrAgcLadderStepDb);
                 }
             } else {
-                int lnaIdx = 0, mixIdx = 0, vgaWord = 0;
+                int lnaIdx = 0, mixIdx = 0, vgaWord = 0, dvgaCode = kRtlSdrDvgaUnityCode;
                 rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord,
-                                   rtlSdrEffectiveGainDist(settings.m_gainDistribution, false));
+                                   rtlSdrEffectiveGainDist(settings.m_gainDistribution, false),
+                                   &dvgaCode);
                 if (!keys.contains("lnaGain")) settings.m_lnaGain = lnaIdx;
                 if (!keys.contains("lnaGainMode")) settings.m_lnaGainMode = true;
                 if (!keys.contains("mixGain")) settings.m_mixGain = mixIdx;
                 if (!keys.contains("mixGainMode")) settings.m_mixGainMode = false;
                 if (!keys.contains("vgaMode")) settings.m_vgaMode = true;
-                if (!keys.contains("rtlAgc")) settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, vgaWord);
+                if (!keys.contains("rtlAgc")) {
+                    settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, vgaWord);
+                    settings.m_rtlAgc = fieldStringSet(settings.m_rtlAgc,
+                            QStringLiteral("dagc_gain_off"), dvgaCode);
+                }
                 for (const QString &k : QStringList{"lnaGain", "lnaGainMode", "mixGain", "mixGainMode", "vgaMode", "rtlAgc"}) {
                     if (!keys.contains(k)) keys.append(k);
                 }
@@ -1352,7 +1371,8 @@ int RTLSDRInput::webapiSettingsPutPatch(
         rtlsdrEnforceStockFallback(settings, m_settings, true, &keys);
     } else {
         rtlsdrFreezeSwAgcStages(settings, m_settings, keys, &keys,
-                getSwAgcLnaApplied(), getSwAgcMixApplied(), getSwAgcAppliedWord());
+                getSwAgcLnaApplied(), getSwAgcMixApplied(), getSwAgcDvgaApplied(),
+                getSwAgcAppliedWord());
         rtlsdrKeepSwAgcStageOwnership(settings, m_settings, deviceSettingsKeys);
     }
     // Drop a carried-over manual IF NCO word on retune/RFBW/decimation/sample-rate/PPM changes,
@@ -2001,6 +2021,7 @@ int RTLSDRInput::getRtlAgcIfVal() const { return m_rtlSDRThread ? m_rtlSDRThread
 int RTLSDRInput::getSwAgcDriven() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcDriven() : -99999; }
 int RTLSDRInput::getSwAgcLnaApplied() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcLnaApplied() : -1; }
 int RTLSDRInput::getSwAgcMixApplied() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcMixApplied() : -1; }
+int RTLSDRInput::getSwAgcDvgaApplied() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcDvgaApplied() : -1; }
 int RTLSDRInput::getSwAgcAppliedWord() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcAppliedWord() : -99999; }
 int RTLSDRInput::getSwAgcOutput() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcOutput() : -99999; }
 float RTLSDRInput::getSwAgcOutputDb() const { return m_rtlSDRThread ? m_rtlSDRThread->swAgcGainDb() : -1.0f; }
