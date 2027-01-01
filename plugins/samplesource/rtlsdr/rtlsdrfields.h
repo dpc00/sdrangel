@@ -58,6 +58,14 @@ static const Rtl2832AgcField kRtl2832AgcFields[] =
     {"rf_agc_max", "RF AGC max", "RTL2832U page 1 0x0B[7:0]: maximum RF AGC output voltage, signed (-128..127).", 1, 0x0B, 0, 8, true, -128, 127, 127, true},
     // digital AGC enable
     {"en_dagc", "Digital AGC", "RTL2832U page 1 0x11[0]: digital AGC enable (en_dagc, datasheet default 1). Bench: sweeping 0/1 produced no observable change in dagc_val readback or SDR RMS/peak in the initial 94.7 MHz setup; the Gain-row DAGC box drives p0 0x19[5].", 1, 0x11, 0, 1, false, 0, 1, 1, true},
+    // Undocumented DAGC target (Linux rtl2832 DVBT_DAGC_TRG_VAL, default 0x39): bench-verified
+    // RW and strongly moves dagc_val readback. Stage while DAGC is off; apply by enabling DAGC.
+    {"dagc_trg_val", "DVBT_DAGC_TRG_VAL", "RTL2832U page 1 0x12[7:0]: undocumented DVBT_DAGC_TRG_VAL (default 0x39, 0x5a in some tuner setups). Bench-verified RW; sweeping 0..255 moves dagc_val readback (0->0, 64->~25..29, 128->~45..52, 255->~231..247). Stage while DAGC is off before enabling it.", 1, 0x12, 0, 8, false, 0, 255, 0x39, true},
+    // Undocumented 9-bit DVBT_AGC_TARG_VAL_0/8_1 (page 1 0x02[0] + 0x03[7:0], Realtek init sets
+    // 0x02=0, 0x03=0x40 for R820T). Bench notes: writing 0x02/0x03 while streaming stopped sample
+    // delivery for values >= 0x40 and wedged USB; test only with stopped streaming and power-cycle recovery.
+    {"agc_targ_val_0", "DVBT_AGC_TARG_VAL_0", "RTL2832U page 1 0x02[0]: DVBT_AGC_TARG_VAL_0 (Realtek RTL2832 driver sets 0 with 0x03=0x40 for R820T). Undocumented; writing page 1 0x02/0x03 while streaming wedged USB on bench hardware - use stopped streaming only.", 1, 0x02, 0, 1, false, 0, 1, 0, true},
+    {"agc_targ_val_8_1", "DVBT_AGC_TARG_VAL_8_1", "RTL2832U page 1 0x03[7:0]: DVBT_AGC_TARG_VAL_8_1 (bits 8:1 of the undocumented 9-bit DVBT_AGC_TARG_VAL; Realtek RTL2832 R820T init 0x40). Writing page 1 0x02/0x03 while streaming wedged USB on bench hardware - use stopped streaming only.", 1, 0x03, 0, 8, false, 0, 255, 0x40, true},
     // The datasheet AAGC fields above are apiOnly: the RTL2832U's own AGC loops are disabled and
     // bypassed in this driver stack (SDR mode), so the registers do nothing useful here. They are
     // kept settable through the API/settings string for experiments, but no GUI row presents an

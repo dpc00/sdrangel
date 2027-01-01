@@ -2643,13 +2643,14 @@ void RTLSDRGui::setupAdvancedDialog()
     };
     auto stageRow = [&](int r, const QString &name, QDial **dial, int value,
                         ButtonSwitch **agc, bool agcChecked, const QString &agcTip,
-                        QLabel **val, QLabel **db, QLabel **pct, const QString &tip) {
+                        QLabel **val, QLabel **db, QLabel **pct, const QString &tip,
+                        int dialMax = 100) {
         QLabel *lbl = new QLabel(name, stagesBox);
-        lbl->setFixedWidth(34);
+        lbl->setFixedWidth(40);
         lbl->setToolTip(tip);
         stageGrid->addWidget(lbl, r, 0);
         *dial = new QDial(stagesBox);
-        (*dial)->setRange(0, 100);
+        (*dial)->setRange(0, dialMax);
         (*dial)->setValue(value);
         (*dial)->setSingleStep(1);
         (*dial)->setPageStep(1);
@@ -2687,6 +2688,20 @@ void RTLSDRGui::setupAdvancedDialog()
     stageRow(2, tr("VGA"), &m_dVgaCode, s_vgaPercent(pinWordFromSettings(m_settings.m_rtlAgc)),
              nullptr, false, QString(), &m_rbVgaVal, &m_rbVgaDb, &m_rbVgaPct,
              tr("VGA gain"));
+    // DAGC (dagc_val readback): RTL2832U page 3 0x05[7:0] (Linux regmap DVBT_DAGC_VAL) is
+    // read-only. Datasheet Table 10: linear voltage gain = dagc_val / 16; dB = 20 log10(dagc_val / 16).
+    // The documented DAGC enable is en_dagc page 1 0x11[0]; the Gain-row D button drives page 0
+    // 0x19[5] via rtlsdr_set_agc_mode(). The undocumented target DVBT_DAGC_TRG_VAL (page 1
+    // 0x12[7:0]) is staged with DAGC off and applied when DAGC is enabled; while DAGC is on the
+    // loop owns dagc_val. Keep the knob readback-only until that write path is verified.
+    stageRow(3, tr("DAGC"), &m_dDagc, 0,
+             nullptr, false, QString(), &m_rbDagcVal, &m_rbDagcDb, &m_rbDagcPct,
+             tr("dagc_val (DVBT_DAGC_VAL, RTL2832U page 3 0x05[7:0], read-only): linear voltage gain = dagc_val / 16, "
+                "dB = 20 log10(dagc_val / 16). Readback only; DVBT_DAGC_TRG_VAL write path not implemented yet."),
+             255);
+    if (m_dDagc) {
+        m_dDagc->setEnabled(false);
+    }
     connect(m_dLnaGain, &QDial::valueChanged, this, [this](int v) {
         m_settings.m_lnaGain = s_lnaIndexFromPercent(v); m_regEditHold.restart(); m_settingsKeys.append("lnaGain"); sendSettings(200);
     });
@@ -2714,17 +2729,17 @@ void RTLSDRGui::setupAdvancedDialog()
     stagesLayout->addLayout(stageGrid);
 
     QLabel *totalLbl = new QLabel(tr("Total"), stagesBox);
-    totalLbl->setFixedWidth(34);
+    totalLbl->setFixedWidth(40);
     totalLbl->setToolTip(tr("Estimated LNA+MIX+VGA gain"));
-    stageGrid->addWidget(totalLbl, 3, 0);
+    stageGrid->addWidget(totalLbl, 4, 0);
     m_rbTotal = makeCell(stagesBox);
     m_rbTotal->setFixedWidth(68);
     m_rbTotal->setToolTip(tr("Estimated LNA+MIX+VGA gain"));
-    stageGrid->addWidget(m_rbTotal, 3, 4);
+    stageGrid->addWidget(m_rbTotal, 4, 4);
     m_rbTotalPct = makeCell(stagesBox);
     m_rbTotalPct->setFixedWidth(44);
     m_rbTotalPct->setToolTip(tr("Percent of 99.6 dB range"));
-    stageGrid->addWidget(m_rbTotalPct, 3, 5);
+    stageGrid->addWidget(m_rbTotalPct, 4, 5);
 
     // Detector take-off gain sliders with their enable right beside them.
     QGroupBox *pdetBox = new QGroupBox(tr("Power detectors (PDET)"), page);
@@ -3686,6 +3701,27 @@ void RTLSDRGui::updateRegisterReadback()
             QString::number(r82xxIfAgcRawToGainDb(word), 'f', 2) + QStringLiteral(" dB"),
             QString::number(s_vgaPercent(word)) + QStringLiteral("%"));
         if (m_dVgaCode) m_dVgaCode->setEnabled(m_rawAccess && !m_settings.m_swAgc);
+    }
+
+    // DGA row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Datasheet Table 10:
+    // linear voltage gain = dagc_val / 16, so dB = 20 log10(dagc_val / 16); 0 = no gain.
+    {
+        const int dagcVal = m_sampleSource ? m_sampleSource->getRtlAgcDagcVal() : -1;
+        if (m_dDagc) {
+            const QSignalBlocker b(m_dDagc);
+            m_dDagc->setValue(dagcVal >= 0 ? qBound(0, dagcVal, 255) : 0);
+        }
+        if (dagcVal < 0) {
+            setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
+                QStringLiteral("--"), QStringLiteral("--"), QStringLiteral("--"));
+        } else {
+            const QString dbText = dagcVal > 0
+                ? QString::number(20.0 * std::log10(dagcVal / 16.0), 'f', 2) + QStringLiteral(" dB")
+                : QStringLiteral("-inf dB");
+            const int pct = qBound(0, (int) std::lround(dagcVal * 100.0 / 255.0), 100);
+            setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
+                QString::number(dagcVal), dbText, QString::number(pct) + QStringLiteral("%"));
+        }
     }
 
     if (m_rbTotal && !deRunning) {
