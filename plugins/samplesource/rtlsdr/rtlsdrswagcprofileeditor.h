@@ -602,24 +602,26 @@ public:
         m_rmsGrid->setVerticalSpacing(2);
         auto addRmsRow = [&](int row, const QString &label, double mn, double mx, int dec,
                              double step, const QString &suffix, const QString &tip,
+                             SwAgcSliderRow::Scale scale, double sliderMin, double sliderMax,
                              std::function<void()> cb) {
             SwAgcSliderRow *r = new SwAgcSliderRow(label, mn, mx, dec, step, suffix, tip,
-                                                   std::move(cb), m_rmsBox);
+                                                   std::move(cb), m_rmsBox,
+                                                   scale, sliderMin, sliderMax);
             m_rmsGrid->addWidget(r, row, 0);
             return r;
         };
         m_rmsTarget = addRmsRow(0, tr("Target level"), -60.0, 0.0, 2, 0.1, tr(" dBFS"),
-            tr("Target RMS level in dBFS."), changed);
+            tr("Target RMS level in dBFS."), SwAgcSliderRow::LinearScale, -40.0, 0.0, changed);
         m_rmsTau = addRmsRow(1, tr("RMS average τ"), 1.0, 5000.0, 1, 10.0, tr(" ms"),
-            tr("RMS detector averaging time."), changed);
+            tr("RMS detector averaging time."), SwAgcSliderRow::LogScale, 1.0, 5000.0, changed);
         m_attack = addRmsRow(2, tr("Attack τ (gain down)"), 1.0, 5000.0, 1, 10.0, tr(" ms"),
-            tr("Gain-reduction time constant above target."), changed);
+            tr("Gain-reduction time constant above target."), SwAgcSliderRow::LogScale, 1.0, 5000.0, changed);
         m_release = addRmsRow(3, tr("Release τ (gain up)"), 1.0, 5000.0, 1, 10.0, tr(" ms"),
-            tr("Gain-increase time constant below target."), changed);
+            tr("Gain-increase time constant below target."), SwAgcSliderRow::LogScale, 1.0, 5000.0, changed);
         m_deadband = addRmsRow(4, tr("Deadband"), 0.0, 20.0, 3, 0.01, tr(" dB"),
-            tr("No gain change inside this error band."), changed);
+            tr("No gain change inside this error band."), SwAgcSliderRow::LogScale, 0.001, 20.0, changed);
         m_maxStep = addRmsRow(5, tr("Maximum gain change per second"), 0.5, 1000.0, 2, 1.0, tr(" dB/s"),
-            tr("Gain-change speed limit, in dB/s."), changed);
+            tr("Gain-change speed limit, in dB/s."), SwAgcSliderRow::LogScale, 0.5, 1000.0, changed);
         m_clipThreshold = new SwAgcSliderRow(tr("Clip threshold"), 0.0, 100.0, 3, 0.01, tr(" %"),
             tr("Clip percentage that triggers backoff."), changed, m_rmsBox,
             SwAgcSliderRow::LogScale, 0.001, 5.0);
