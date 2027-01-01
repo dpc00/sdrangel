@@ -265,3 +265,57 @@ separate offline bench tool with the same power-cycle recovery rule.
 - The Gain-row **D** checkbox tooltip still states the measured DAGC behavior instead
   of the old fixed +18 dB claim. The RTL-SDR Settings dialog retains only the live
   operational readbacks needed by its controls.
+
+## DAGC real control registers and ADS-B results (2027-01-01)
+
+Further reverse-engineering of the old-dab/Realtek DAB init code and live probing of
+the NESDR SMArt v5 found the actual DAGC controls (all page 0):
+
+| Register | Meaning | Verified behavior |
+|---|---|---|
+| `p0 0x17` | DAGC target/gain when DAGC is on (`dagc_gain_on`, default `0x13`) | **This is the real regulated-level target.** With `p0 0x19[5]=1` on 94.7 MHz FM, `0x13` held RMS at **-11.7 dBFS** across tuner gains 207..402, `0x10` held -12.5 dBFS, `0x20` held -9.3 dBFS, `0x40` held -6.2 dBFS, `0x80` held -3.1 dBFS. |
+| `p0 0x18` | Static ADC gain when DAGC is off (`dagc_gain_off`, default `0x10`, 0x00..0x7f) | With DAGC off, 2 -> 4 -> 8 changed sample RMS by about **+6 dB per doubling**; 0x10 clipped on a strong FM signal. |
+| `p0 0x19[5]` | DAGC on/off | Set by `rtlsdr_set_agc_mode()` and the Gain-row **D** button. |
+| `p0 0x19[4:3]` | DAGC loop gain/speed (Realtek: 00=2^-10 slowest .. 11=2^-7 fastest) | Writes persist; loop speed changes response, target/level behavior unchanged. |
+| `p1 0x12` | `DVBT_DAGC_TRG_VAL` | Moves `dagc_val` (p3 `0x05`) readback strongly, but **output RMS did not change** in the FM/ADS-B tests. |
+| `p3 0x05` | `dagc_val` readback | Not a reliable indication of the actual applied level: it can sit at 255 while `p0 0x17` regulates output to different targets, and `p1 0x12` changes it without changing RMS. |
+
+On 1090 MHz ADS-B with fixed manual analog gain (composite gain 340, ~68 dB total),
+5 s windows after `resetStats` showed the default DAGC target clips and lowering the
+target tames it:
+
+| DAGC target p0 0x17 | Valid % (5 s) | Clip % | RMS / Peak dBFS |
+|---:|---:|---:|---:|
+| 0x01 | 45.12 | 0.65 | -33.3 / -14.7 |
+| 0x02 | 48.65 | 0.00 | -35.0 / -16.0 |
+| **0x04** | **52.30** | **0.00** | **-36.2 / -20.3** |
+| 0x08 | 51.64 | 1.86 | -16.0 / +1.4 |
+| 0x13 (default) | 45.90 | 2.68 | -13.0 / +3.1 |
+| 0x20 | 45.17 | 3.75 | -14.7 / +0.7 |
+
+10 s verification around the sweet spot gave 45.7% (`0x02`), 47.4% (`0x03`) and 45.6%
+(`0x04`), all with **0% clip**; `0x05`+ returned clipping (1.5-2.2%). Lowering the DAGC
+target to `0x02..0x04` is therefore a usable DAGC mode for ADS-B and avoids the old
+max-gain/clipping failure. The GUI settings dialog now exposes `DAGC target (p0 0x17)`,
+`DAGC speed (p0 0x19[4:3])` and `ADC gain, DAGC off (p0 0x18)`; the same controls are
+available through the API `rtlAgc` field string as `dagc_gain_on`, `dagc_speed` and
+`dagc_gain_off`.
+
+## AAGC in one paragraph
+
+AAGC is the RTL2832U's **analog** automatic gain control block (datasheet section 8.1):
+two hardware loops, IF AGC and RF AGC, whose sigma-delta `AGC_IF`/`AGC_RF` pins were
+designed to drive external tuner VGA/RF gain pins (e.g. E4000; on R820T the IF AGC pin
+is the VAGC input and the RF AGC pin has no equivalent serial-controlled LNA/MIX path).
+It uses delayed AGC with take-over points `vtop1..3`, RF degrade ratios `krf1..4`, lock/
+unlock/interference loop gains `loop_gain2/1/3`, signed output limits `if/rf_agc_min/max`,
+polarity bits and manual hold/override words (`if/rf_agc_man`). In SDRangel the loops are
+normally disabled (librtlsdr writes `p1 0x04=0`); the plugin's SAGC drives the IF manual
+word itself. Bench attempts to enable AAGC railed the IF/RF outputs to max (+8191) and
+clipped heavily; bounding `if_agc_max=64` limited the output to +4159 but it still stayed
+pinned, `aagc_lock` stayed 0, and changing the undocumented `p1 0x03` target offline did
+not make it settle. `p1 0x02/0x03` live writes previously wedged the USB stream (physical
+replug required), so they must only be tested stopped/offline with a power-cycle recovery
+path. AAGC is therefore an experimental DVB-T-era hardware loop, not the working SDR AGC;
+its IF pin could still be used as an alternative VAGC control if the missing target/loop
+configuration is eventually characterised.
