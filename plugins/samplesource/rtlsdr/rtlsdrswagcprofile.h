@@ -42,7 +42,7 @@ struct RtlSdrSwAgcCustomProfile
     double attackTauMs = 400.0;
     double releaseTauMs = 600.0;
     double deadbandDb = 0.05;
-    double maxStepDb = 0.8;
+    double maxStepDb = 0.2;
     double clipBackoffDb = 0.7;
     double clipThresholdPct = 0.1;
 
@@ -69,27 +69,27 @@ struct RtlSdrSwAgcCustomProfile
         case 0: // FM broadcast
             p.mode = SENSOR_RMS; p.rmsTargetDb = -12.0; p.targetPeakDb = -9.0;
             p.rmsTauMs = 60.0; p.attackTauMs = 400.0; p.releaseTauMs = 550.0;
-            p.deadbandDb = 0.05; p.maxStepDb = 0.8; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
+            p.deadbandDb = 0.05; p.maxStepDb = 0.2; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
             break;
         case 1: // NFM
             p.mode = SENSOR_RMS; p.rmsTargetDb = -12.0; p.targetPeakDb = -9.0;
             p.rmsTauMs = 80.0; p.attackTauMs = 350.0; p.releaseTauMs = 650.0;
-            p.deadbandDb = 0.05; p.maxStepDb = 0.8; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
+            p.deadbandDb = 0.05; p.maxStepDb = 0.2; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
             break;
         case 2: // AM broadcast
             p.mode = SENSOR_RMS; p.rmsTargetDb = -12.0; p.targetPeakDb = -9.0;
             p.rmsTauMs = 1000.0; p.attackTauMs = 600.0; p.releaseTauMs = 1100.0;
-            p.deadbandDb = 0.10; p.maxStepDb = 0.7; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
+            p.deadbandDb = 0.10; p.maxStepDb = 0.175; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
             break;
         case 3: // Ham SSB
             p.mode = SENSOR_RMS; p.rmsTargetDb = -12.0; p.targetPeakDb = -9.0;
             p.rmsTauMs = 100.0; p.attackTauMs = 300.0; p.releaseTauMs = 700.0;
-            p.deadbandDb = 0.05; p.maxStepDb = 0.8; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
+            p.deadbandDb = 0.05; p.maxStepDb = 0.2; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
             break;
         case 4: // DAGC match
             p.mode = SENSOR_RMS; p.rmsTargetDb = -11.7; p.targetPeakDb = -9.0;
             p.rmsTauMs = 50.0; p.attackTauMs = 400.0; p.releaseTauMs = 500.0;
-            p.deadbandDb = 0.05; p.maxStepDb = 0.8; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
+            p.deadbandDb = 0.05; p.maxStepDb = 0.2; p.clipBackoffDb = 0.7; p.clipThresholdPct = 0.1;
             break;
         case 5: // Peak-sensor ADS-B profile (tuned for peak near full scale, no clipping)
             p.mode = SENSOR_PEAK;
@@ -103,7 +103,7 @@ struct RtlSdrSwAgcCustomProfile
             // tuned peak operating point (~-4 dBFS) is reached without clipping.
             p.rmsTargetDb = -3.0; p.rmsTauMs = 100.0;
             p.attackTauMs = 1500.0; p.releaseTauMs = 1500.0;
-            p.deadbandDb = 0.15; p.maxStepDb = 0.8;
+            p.deadbandDb = 0.15; p.maxStepDb = 0.2;
             p.clipBackoffDb = 1.2; p.clipThresholdPct = 0.001;
             // Any ADC clipping triggers the proportional backoff; slow-creep recovery after
             // a clip uses the same tuned ADS-B guard timing.
@@ -191,7 +191,7 @@ struct RtlSdrSwAgcCustomProfile
         attackTauMs = qBound(1.0, attackTauMs, 5000.0);
         releaseTauMs = qBound(1.0, releaseTauMs, 5000.0);
         deadbandDb = qBound(0.0, deadbandDb, 20.0);
-        maxStepDb = qBound(0.01, maxStepDb, 20.0);
+        maxStepDb = qBound(0.002, maxStepDb, 0.2);
         clipBackoffDb = qBound(0.0, clipBackoffDb, 40.0);
         clipThresholdPct = qBound(0.0, clipThresholdPct, 100.0);
         peakGuardDb = qBound(-60.0, peakGuardDb, 0.0);

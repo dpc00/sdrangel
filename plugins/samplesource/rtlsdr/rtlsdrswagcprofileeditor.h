@@ -53,8 +53,6 @@ public:
           m_scale(scale),
           m_sliderMin(sliderMax > sliderMin ? sliderMin : min),
           m_sliderMax(sliderMax > sliderMin ? sliderMax : max),
-          m_baseSliderMin(sliderMax > sliderMin ? sliderMin : min),
-          m_baseSliderMax(sliderMax > sliderMin ? sliderMax : max),
           m_onChange(std::move(onChange))
     {
         QHBoxLayout *layout = new QHBoxLayout(this);
@@ -112,7 +110,6 @@ public:
         const QSignalBlocker bs(m_spin);
         const QSignalBlocker bl(m_slider);
         m_spin->setValue(v);
-        recenterSliderOn(m_spin->value());
         m_slider->setValue(sliderPos(m_spin->value()));
         m_updating = false;
     }
@@ -128,50 +125,6 @@ public:
     }
 
 private:
-    // Place the loaded/current profile value at the middle of the slider while keeping
-    // the full backend range available in the spin box. Linear sliders get the largest
-    // symmetric span around the value within the backend limits; log sliders get the
-    // largest symmetric ratio span.
-    void recenterSliderOn(double v)
-    {
-        if (m_scale == LinearScale) {
-            if (v > m_min && v < m_max) {
-                const double half = std::min(v - m_min, m_max - v);
-                if (half > 0.0) {
-                    m_sliderMin = v - half;
-                    m_sliderMax = v + half;
-                }
-            }
-            return;
-        }
-
-        double lo = (m_min > 0.0) ? m_min : m_baseSliderMin;
-        const double hi = m_max;
-        if (lo <= 0.0 || hi <= lo) {
-            return;
-        }
-        if (v <= 0.0) {
-            m_sliderMin = m_baseSliderMin;
-            m_sliderMax = m_baseSliderMax;
-            return;
-        }
-        if (v <= lo) {
-            lo = v / 100.0;
-        }
-        const double clamped = qBound(lo, v, hi);
-        if (clamped <= lo || clamped >= hi) {
-            m_sliderMin = m_baseSliderMin;
-            m_sliderMax = m_baseSliderMax;
-            return;
-        }
-        const double dist = std::min(std::log(clamped / lo), std::log(hi / clamped));
-        if (dist > 1.0e-9) {
-            const double factor = std::exp(dist);
-            m_sliderMin = clamped / factor;
-            m_sliderMax = clamped * factor;
-        }
-    }
-
     bool hasZeroSlot() const
     {
         return (m_scale == LogScale) && (m_min <= 0.0) && (m_sliderMin > 0.0);
@@ -228,8 +181,6 @@ private:
     Scale m_scale = LinearScale;
     double m_sliderMin = 0.0;
     double m_sliderMax = 1.0;
-    double m_baseSliderMin = 0.0;
-    double m_baseSliderMax = 1.0;
     bool m_updating = false;
     QLabel *m_label = nullptr;
     QSlider *m_slider = nullptr;
@@ -669,8 +620,8 @@ public:
             tr("Gain-increase time constant below target."), SwAgcSliderRow::LogScale, 1.0, 5000.0, changed);
         m_deadband = addRmsRow(4, tr("Deadband"), 0.0, 20.0, 3, 0.01, tr(" dB"),
             tr("No gain change inside this error band."), SwAgcSliderRow::LogScale, 0.001, 20.0, changed);
-        m_maxStep = addRmsRow(5, tr("Maximum gain change per second"), 0.5, 1000.0, 2, 1.0, tr(" dB/s"),
-            tr("Gain-change speed limit, in dB/s."), SwAgcSliderRow::LogScale, 0.5, 1000.0, changed);
+        m_maxStep = addRmsRow(5, tr("Maximum gain change per second"), 0.1, 10.0, 2, 0.1, tr(" dB/s"),
+            tr("Gain-change speed limit, in dB/s."), SwAgcSliderRow::LogScale, 0.1, 10.0, changed);
         m_clipThreshold = new SwAgcSliderRow(tr("Clip threshold"), 0.0, 100.0, 3, 0.01, tr(" %"),
             tr("Clip percentage that triggers backoff."), changed, m_rmsBox,
             SwAgcSliderRow::LogScale, 0.001, 5.0);
