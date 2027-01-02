@@ -2814,7 +2814,9 @@ void RTLSDRGui::setupAdvancedDialog()
                  tr("Manual DVGA gain (RTL2832U page 0 0x18, active only with DAGC off): code 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB. Shows -- while the DAGC loop owns DVGA."));
     }
     // DAGC (dagc_val readback): RTL2832U page 3 0x05[7:0] (Linux regmap DVBT_DAGC_VAL) is
-    // read-only. Datasheet Table 10: linear voltage gain = dagc_val / 16; dB = 20 log10(dagc_val / 16).
+    // read-only. Datasheet Table 10 gives dagc_val / 16 for the DAGC block, but bench comparison
+    // at identical analog stages measured a fixed -9.54 dB offset against manual DVGA 0 dB, so
+    // display relative gain as 20 log10(dagc_val / 48): code 48 = 0 dB, matching SAGC's DVGA 0 dB.
     // The documented DAGC enable is en_dagc page 1 0x11[0]; the Gain-row D button drives page 0
     // 0x19[5] via rtlsdr_set_agc_mode(). The undocumented target DVBT_DAGC_TRG_VAL (page 1
     // 0x12[7:0]) is staged with DAGC off and applied when DAGC is enabled; while DAGC is on the
@@ -2822,7 +2824,7 @@ void RTLSDRGui::setupAdvancedDialog()
     stageRow(4, tr("DAGC"), &m_dDagc, 0,
              nullptr, false, QString(), &m_rbDagcVal, &m_rbDagcDb, &m_rbDagcPct,
              tr("DAGC loop gain readback (dagc_val, RTL2832U page 3 0x05[7:0], read-only, active only while D is on): "
-                "linear voltage gain = dagc_val / 16, dB = 20 log10(dagc_val / 16); signed percentage is dB gain relative to the +24.05 dB maximum (code 255), so codes below 16 show negative percent. Shows -- while DAGC is off."),
+                "gain relative to DVGA 0 dB = 20 log10(dagc_val / 48) (code 48 = 0 dB; bench-measured fixed 9.54 dB offset vs the datasheet's dagc_val/16); signed percentage is relative to the +14.51 dB maximum at code 255, so codes below 48 show negative percent. Shows -- while DAGC is off."),
              255);
     if (m_dDagc) {
         m_dDagc->setEnabled(false);
@@ -3384,7 +3386,7 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
         } else if (dagcVal == 0) {
             dagcDb = -std::numeric_limits<float>::infinity();
         } else {
-            dagcDb = 20.0f * std::log10(dagcVal / 16.0f);
+            dagcDb = 20.0f * std::log10((float) dagcVal / (float) kRtlSdrDagcUnityCode);
         }
     } else {
         int code = -1;
@@ -3950,7 +3952,7 @@ void RTLSDRGui::updateRegisterReadback()
     }
 
     // DAGC row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Active only while DAGC is on;
-    // linear voltage gain = dagc_val / 16, so dB = 20 log10(dagc_val / 16); 0 = no gain.
+    // displayed relative to DVGA 0 dB as 20 log10(dagc_val / 48): code 48 = 0 dB, 0 = -inf.
     {
         const int dagcVal = m_sampleSource ? m_sampleSource->getRtlAgcDagcVal() : -1;
         if (m_dDagc) {
@@ -3961,19 +3963,21 @@ void RTLSDRGui::updateRegisterReadback()
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
                 QStringLiteral("--"), QStringLiteral("--"), QStringLiteral("--"));
         } else {
-            const double dagcDb = dagcVal > 0 ? 20.0 * std::log10(dagcVal / 16.0) : 0.0;
+            const double dagcDb = dagcVal > 0
+                ? 20.0 * std::log10((double) dagcVal / (double) kRtlSdrDagcUnityCode)
+                : -std::numeric_limits<double>::infinity();
             const QString dbText = dagcVal > 0
                 ? QString::number(dagcDb, 'f', 2) + QStringLiteral(" dB")
                 : QStringLiteral("-inf dB");
-            // Percentage is the dB gain as a fraction of the 8-bit DAGC's maximum +24.05 dB
-            // (code 255), matching the other stage readbacks. Signed: attenuation below
-            // unity (code < 16) shows a negative percentage, not 0%.
-            const double dagcMaxDb = 20.0 * std::log10(255.0 / 16.0);
-            const int pct = dagcVal > 0
-                ? qBound(-100, (int) std::lround(dagcDb * 100.0 / dagcMaxDb), 100)
-                : -100;
+            // Percentage is the signed dB gain against the maximum +14.51 dB (code 255)
+            // relative to DVGA 0 dB, matching the other stage readbacks' dB-fraction scale.
+            const double dagcMaxDb = 20.0 * std::log10(255.0 / (double) kRtlSdrDagcUnityCode);
+            const QString pctText = dagcVal > 0
+                ? QString::number(qBound(-999, (int) std::lround(dagcDb * 100.0 / dagcMaxDb), 100))
+                    + QStringLiteral("%")
+                : QStringLiteral("-inf%");
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
-                QString::number(dagcVal), dbText, QString::number(pct) + QStringLiteral("%"));
+                QString::number(dagcVal), dbText, pctText);
         }
     }
 

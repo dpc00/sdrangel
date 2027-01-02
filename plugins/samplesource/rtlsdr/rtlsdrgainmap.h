@@ -46,6 +46,12 @@ static constexpr float kRtlSdrDvgaMaxDb = 17.993675f; // 20*log10(127/16)
 static const int kRtlSdrDvgaMinCode = 1;
 static const int kRtlSdrDvgaMaxCode = 127;
 static const int kRtlSdrDvgaUnityCode = 16;
+// Digital AGC readback (dagc_val, page 3 0x05) is displayed relative to the manual DVGA 0 dB
+// stage so SAGC's DVGA and DAGC's replacement stage read on the same scale. The datasheet
+// gives dagc_val/16 for the DAGC block, but bench comparison at identical analog stages
+// measured a fixed -9.54 dB offset against manual DVGA 0 dB (dagc_val 55.7 read +1.3 dB
+// louder than p0 0x18 code 16): unity relative to DVGA 0 dB is code 48 (3 * 16).
+static const int kRtlSdrDagcUnityCode = 48;
 
 // The main Gain slider and SAGC use a linear-dB ladder in 0.01 dB steps: position 0..11759
 // is 0.00..117.59 dB total gain across the four stages LNA + MIX + VGA + DVGA. LNA index

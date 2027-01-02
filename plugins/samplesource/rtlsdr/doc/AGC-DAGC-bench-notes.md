@@ -278,7 +278,7 @@ the NESDR SMArt v5 found the actual DAGC controls (all page 0):
 | `p0 0x19[5]` | DAGC on/off | Set by `rtlsdr_set_agc_mode()` and the Gain-row **D** button. |
 | `p0 0x19[4:3]` | DAGC loop gain/speed (Realtek: 00=2^-10 slowest .. 11=2^-7 fastest) | Writes persist; loop speed changes response, target/level behavior unchanged. |
 | `p1 0x12` | `DVBT_DAGC_TRG_VAL` | Moves `dagc_val` (p3 `0x05`) readback strongly, but **output RMS did not change** in the FM/ADS-B tests. |
-| `p3 0x05` | `dagc_val` readback | Applied DAGC gain when `p0 0x19[5]` is on (linear voltage gain = code / 16; measured slider sweep 255 -> 52 -> 10 -> 4 while RMS stayed at -11.7 dBFS). Saturates at 255 when the loop runs out of gain, and is not meaningful while DAGC is off. The separate `p1 0x12` experiment changed this readback without changing RMS; do not use that anomaly to dismiss the normal DAGC readback. |
+| `p3 0x05` | `dagc_val` readback | Applied DAGC gain when `p0 0x19[5]` is on; datasheet gives linear voltage gain = code / 16, **but compared with manual DVGA 0 dB (`p0 0x18` code 16) at identical analog stages it reads a fixed +9.54 dB high**: manual DVGA code 16 gave RMS -13.00 dBFS and DAGC target 19 on the same LNA/MIX/VGA word gave -11.70 dBFS with average `dagc_val` 55.7. That fits `20 log10(dagc_val / 48)` (unity code 48 = 3 × 16, i.e. the datasheet `/16` minus 9.54 dB), so the GUI/readback uses `/48` to put DAGC on the same 0 dB scale as DVGA/SAGC. Saturates at 255; not meaningful while DAGC is off. |
 
 On 1090 MHz ADS-B with fixed manual analog gain (composite gain 340, ~68 dB total),
 5 s windows after `resetStats` showed the default DAGC target clips and lowering the
