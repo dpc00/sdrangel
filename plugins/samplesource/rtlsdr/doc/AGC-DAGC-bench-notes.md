@@ -343,6 +343,12 @@ resets the loop. The raw path no longer calls `rtlsdr_set_agc_mode()` (its whole
 the entire `rtlAgc` string while SAGC is active: only the SAGC-owned `if_agc_man*`
 fields are preserved, so DAGC target/speed edits no longer snap back to the default 19.
 
+DAGC gain-band indicator: with DAGC on (and SAGC off), the Gain slider sub-page and
+gain text turn green when `dagc_val` is in 16..240 and clip is 0 (loop regulating with
+headroom), amber when `dagc_val` is pegged high (>=240, raise the gain slider), red when
+clipping or at the low rail (<=15, lower the gain slider), and neutral when DAGC is off
+or SAGC is active. The tooltip carries the numeric `dagc_val`/clip status text.
+
 Control ownership in the Gain controls grid: while DAGC is on, the DAGC loop owns the
 DVGA stage, so the Gain slider no longer updates `p0 0x18`, the DVGA row shows `--`
 with its dial disabled, the DAGC-off spinbox is disabled, and the DAGC row

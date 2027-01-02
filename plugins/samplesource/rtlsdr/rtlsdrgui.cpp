@@ -3379,6 +3379,64 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
 // MIX, VGA, DVGA) with the selected distribution plan. When off, the last applied stages
 // are frozen as the manual setting. This slot only displays the output and verified word; it
 // does not run the control loop.
+void RTLSDRGui::updateDagcGainIndicator()
+{
+    if (!m_rawAccess || !m_settings.m_agc || m_settings.m_swAgc || !m_sampleSource) {
+        if (m_dagcGainState != 0) {
+            m_dagcGainState = 0;
+            ui->gain->setStyleSheet(QString());
+            ui->gainText->setStyleSheet(QString());
+        }
+        ui->gainText->setToolTip(tr("Reference gain (dB)"));
+        return;
+    }
+
+    const int dagcVal = m_sampleSource->getRtlAgcDagcVal();
+    const float clipPct = qMax(m_sampleSource->getClipPercent(),
+                               m_sampleSource->getWindowClipPercent());
+    int state = 0;
+    QString color;
+    QString status;
+    if (dagcVal < 0) {
+        state = 0;
+        status = tr("DAGC readback unavailable");
+    } else if (clipPct > 0.005f) {
+        state = 3;
+        color = QStringLiteral("#f85149");
+        status = tr("DAGC clipping — lower gain slider (clip %1%)")
+                .arg(clipPct, 0, 'f', 2);
+    } else if (dagcVal <= 15) {
+        state = 3;
+        color = QStringLiteral("#f85149");
+        status = tr("DAGC at low rail (dagc_val %1) — lower gain slider")
+                .arg(dagcVal);
+    } else if (dagcVal >= 240) {
+        state = 2;
+        color = QStringLiteral("#d29922");
+        status = tr("DAGC pegged high (dagc_val %1) — raise gain slider")
+                .arg(dagcVal);
+    } else {
+        state = 1;
+        color = QStringLiteral("#3fb950");
+        status = tr("DAGC OK (dagc_val %1, clip 0%) — loop regulating")
+                .arg(dagcVal);
+    }
+
+    ui->gainText->setToolTip(status);
+    if (state != m_dagcGainState) {
+        m_dagcGainState = state;
+        if (state == 0) {
+            ui->gain->setStyleSheet(QString());
+            ui->gainText->setStyleSheet(QString());
+        } else {
+            const QString sliderStyle = QStringLiteral(
+                    "QSlider::sub-page { background-color: %1; }").arg(color);
+            ui->gain->setStyleSheet(sliderStyle);
+            ui->gainText->setStyleSheet(QStringLiteral("color: %1;").arg(color));
+        }
+    }
+}
+
 void RTLSDRGui::updateSwAgcReadback()
 {
     if (!m_rbSwAgc) return;
@@ -4040,6 +4098,7 @@ void RTLSDRGui::updateRegisterReadback()
     if (followChip) {
         displayGains();
     }
+    updateDagcGainIndicator();
 }
 
 // ---- auto gain -------------------------------------------------------------------------
