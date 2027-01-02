@@ -4215,7 +4215,7 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
         if (needsRestart && rawTunerOk) {
             uint8_t hw19 = 0;
             const bool read19 = rtl2832ReadReg(m_dev, 0, 0x19, &hw19);
-            int target = 0x04;
+            int target = 0x13;
             if (newDagc.contains(QStringLiteral("dagc_gain_on"))) {
                 target = qBound(0, newDagc.value(QStringLiteral("dagc_gain_on")), 255);
             } else {
