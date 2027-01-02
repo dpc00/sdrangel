@@ -2822,7 +2822,7 @@ void RTLSDRGui::setupAdvancedDialog()
     stageRow(4, tr("DAGC"), &m_dDagc, 0,
              nullptr, false, QString(), &m_rbDagcVal, &m_rbDagcDb, &m_rbDagcPct,
              tr("DAGC loop gain readback (dagc_val, RTL2832U page 3 0x05[7:0], read-only, active only while D is on): "
-                "linear voltage gain = dagc_val / 16, dB = 20 log10(dagc_val / 16). Shows -- while DAGC is off."),
+                "linear voltage gain = dagc_val / 16, dB = 20 log10(dagc_val / 16); percentage is dB gain relative to the +24.05 dB maximum (code 255). Shows -- while DAGC is off."),
              255);
     if (m_dDagc) {
         m_dDagc->setEnabled(false);
@@ -3961,10 +3961,16 @@ void RTLSDRGui::updateRegisterReadback()
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
                 QStringLiteral("--"), QStringLiteral("--"), QStringLiteral("--"));
         } else {
+            const double dagcDb = dagcVal > 0 ? 20.0 * std::log10(dagcVal / 16.0) : 0.0;
             const QString dbText = dagcVal > 0
-                ? QString::number(20.0 * std::log10(dagcVal / 16.0), 'f', 2) + QStringLiteral(" dB")
+                ? QString::number(dagcDb, 'f', 2) + QStringLiteral(" dB")
                 : QStringLiteral("-inf dB");
-            const int pct = qBound(0, (int) std::lround(dagcVal * 100.0 / 255.0), 100);
+            // Percentage is the dB gain as a fraction of the 8-bit DAGC's maximum +24.05 dB
+            // (code 255), matching the other stage readbacks. Not raw code / 255.
+            const double dagcMaxDb = 20.0 * std::log10(255.0 / 16.0);
+            const int pct = dagcVal > 0
+                ? qBound(0, (int) std::lround(dagcDb * 100.0 / dagcMaxDb), 100)
+                : 0;
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
                 QString::number(dagcVal), dbText, QString::number(pct) + QStringLiteral("%"));
         }
