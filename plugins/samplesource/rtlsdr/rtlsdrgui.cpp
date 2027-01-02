@@ -2877,7 +2877,7 @@ void RTLSDRGui::setupAdvancedDialog()
         dagcSpeed = (dagcFields.value("p0_19") >> 3) & 3;
     }
     m_comboDagcSpeed->setCurrentIndex(qBound(0, dagcSpeed < 0 ? 0 : dagcSpeed, 3));
-    m_comboDagcSpeed->setToolTip(tr("DAGC loop gain/speed (p0 0x19 bits 4:3): 00 = 2^-10 slowest ... 11 = 2^-7 fastest.\nFaster speeds can overshoot/clip pulsed ADS-B; slowest is recommended for pulse signals."));
+    m_comboDagcSpeed->setToolTip(tr("DAGC loop gain/speed (p0 0x19 bits 4:3): 00 = 2^-10 slowest ... 11 = 2^-7 fastest.\nFaster speeds track pulsed ADS-B peaks more closely; slowest lags pulses and performed worst on ADS-B. Use faster speeds for pulsed signals and adjust the target for headroom."));
     dagcForm->addRow(tr("DAGC speed (p0 0x19[4:3])"), m_comboDagcSpeed);
     connect(m_comboDagcSpeed, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         const int speed = qBound(0, idx, 3);

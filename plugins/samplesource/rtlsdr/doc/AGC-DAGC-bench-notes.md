@@ -313,9 +313,20 @@ gain because the average pulse level is below target, and backs off at high gain
 (255 -> 82 -> 45 -> 12 at gain 340/450/496/586 after settling).
 
 DAGC speed changes preserve the target and enable bit, but on pulsed ADS-B the loop
-response is speed-dependent: at 1090 MHz, gain 490, target 4, speed 0 held peak
--5.9 dBFS / 0% clip while speed 2/3 pushed peak to +3.1 dBFS / 0.01-0.03% clip
-(target 19 held -11.4 dBFS at all speeds). On steady 94.7 MHz FM the target held
+response is speed-dependent: faster speeds track pulses as quickly as the loop allows,
+while the slowest setting lags peaks and performed worst. Five-second ADS-B windows at
+1090 MHz, gain 490, target 4, `p1_12=0x39`:
+
+| speed | valid % | clip % |
+|---:|---:|---:|
+| 0 slowest 2^-10 | 29.67 | 0.00 |
+| 1 fast 2^-9 | 41.39 | 0.54 |
+| 2 faster 2^-8 | 41.10 | 0.79 |
+| 3 fastest 2^-7 | 39.63 | 1.06 |
+
+The slowest loop's averaged response settles lower and loses pulses, whereas faster
+speeds follow the peaks and decode more frames (with more clipping at the same low
+target, so adjust target/headroom accordingly). On steady 94.7 MHz FM the target held
 at every speed. The GUI speed handler now explicitly rewrites `p0_19` bit 5 and
 `dagc_gain_on` so a speed change cannot disturb DAGC enable/target.
 
