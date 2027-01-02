@@ -330,6 +330,15 @@ target, so adjust target/headroom accordingly). On steady 94.7 MHz FM the target
 at every speed. The GUI speed handler now explicitly rewrites `p0_19` bit 5 and
 `dagc_gain_on` so a speed change cannot disturb DAGC enable/target.
 
+DAGC setting changes use an explicit restart sequence in the control thread: clear
+`p0 0x19[5]`, write the target `p0 0x17`, write the new speed bits with bit 5 still
+clear, wait 5 ms, then set bit 5 to re-enable. This runs on every target/speed change
+and on the D toggle, so changing the target while speed is already at "slowest" still
+resets the loop. The raw path no longer calls `rtlsdr_set_agc_mode()` (its whole-byte
+`0x25`/`0x05` write clobbered the speed bits). The input layer also stopped reverting
+the entire `rtlAgc` string while SAGC is active: only the SAGC-owned `if_agc_man*`
+fields are preserved, so DAGC target/speed edits no longer snap back to the default 19.
+
 Control ownership in the Gain controls grid: while DAGC is on, the DAGC loop owns the
 DVGA stage, so the Gain slider no longer updates `p0 0x18`, the DVGA row shows `--`
 with its dial disabled, the DAGC-off spinbox is disabled, and the DAGC row

@@ -3532,10 +3532,16 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
 
     if ((settingsKeys.contains("agc") && (settings.m_agc != m_settings.m_agc)) || force)
     {
-        if (rtlsdr_set_agc_mode(m_dev, settings.m_agc ? 1 : 0) < 0) {
-            qCritical("RTLSDRThread::applySettings: could not set AGC mode %s", settings.m_agc ? "on" : "off");
+        // With raw register access the DAGC enable/target/speed are applied together by the
+        // ordered DAGC restart sequence below. Stock librtlsdr still uses its API here.
+        if (!rawOk) {
+            if (rtlsdr_set_agc_mode(m_dev, settings.m_agc ? 1 : 0) < 0) {
+                qCritical("RTLSDRThread::applySettings: could not set AGC mode %s", settings.m_agc ? "on" : "off");
+            } else {
+                qDebug("RTLSDRThread::applySettings: AGC mode %s", settings.m_agc ? "on" : "off");
+            }
         } else {
-            qDebug("RTLSDRThread::applySettings: AGC mode %s", settings.m_agc ? "on" : "off");
+            qDebug("RTLSDRThread::applySettings: AGC mode %s (raw DAGC sequence)", settings.m_agc ? "on" : "off");
         }
     }
 
@@ -4177,6 +4183,84 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                         qWarning("RTLSDRThread::applySettings: IF_AGC_MAN write failed");
                     }
                 }
+            }
+        }
+    }
+
+    // DAGC target/speed changes must restart the RTL2832U DAGC loop cleanly. Writing p0 0x17
+    // or p0 0x19[4:3] while the loop is running leaves its internal state stale (the loop can
+    // run away, oscillate or clip). Sequence: clear p0 0x19[5] (loop off, preserving stream
+    // bits), write p0 0x17 target, write p0 0x19 with the new speed bits and bit5 clear, wait
+    // for the chip to latch it, then set bit5 to re-enable. This also runs on the D toggle and
+    // force apply, and replaces rtlsdr_set_agc_mode()'s whole-byte write which clobbered
+    // p0 0x19[4:3].
+    if (rawOk && (settingsKeys.contains("rtlAgc") || settingsKeys.contains("agc")
+                  || force || swAgcStopping || tunerReinitialized)) {
+        const QMap<QString, int> oldDagc = parseFieldString(m_settings.m_rtlAgc);
+        const QMap<QString, int> newDagc = parseFieldString(settings.m_rtlAgc);
+        auto dagcFieldChanged = [&](const char *key) -> bool {
+            const QString k = QString::fromLatin1(key);
+            if (!newDagc.contains(k)) return false;
+            return !oldDagc.contains(k) || oldDagc.value(k) != newDagc.value(k);
+        };
+        const bool enableNow = settings.m_agc;
+        const bool enableChanged = (settingsKeys.contains("agc") || force)
+                && (enableNow != m_settings.m_agc);
+        const bool targetChanged = dagcFieldChanged("dagc_gain_on");
+        const bool speedChanged = dagcFieldChanged("dagc_speed");
+        const bool p019Changed = dagcFieldChanged("p0_19");
+        const bool needsRestart = enableChanged
+                || (enableNow && (targetChanged || speedChanged || p019Changed))
+                || force;
+        if (needsRestart && rawTunerOk) {
+            uint8_t hw19 = 0;
+            const bool read19 = rtl2832ReadReg(m_dev, 0, 0x19, &hw19);
+            int target = 0x13;
+            if (newDagc.contains(QStringLiteral("dagc_gain_on"))) {
+                target = qBound(0, newDagc.value(QStringLiteral("dagc_gain_on")), 255);
+            } else {
+                uint8_t hw17 = 0;
+                if (rtl2832ReadReg(m_dev, 0, 0x17, &hw17)) target = hw17;
+            }
+            int speed = -1;
+            if (newDagc.contains(QStringLiteral("dagc_speed"))) {
+                speed = newDagc.value(QStringLiteral("dagc_speed"));
+            } else if (newDagc.contains(QStringLiteral("p0_19"))) {
+                speed = (newDagc.value(QStringLiteral("p0_19")) >> 3) & 3;
+            } else if (read19) {
+                speed = (hw19 >> 3) & 3;
+            }
+            speed = qBound(0, speed < 0 ? 0 : speed, 3);
+            const uint8_t preserved = read19 ? (uint8_t) (hw19 & ~0x38u) : (uint8_t) 0x05;
+            const uint8_t disabled = (uint8_t) (preserved | ((speed & 3) << 3));
+            const uint8_t enabled = (uint8_t) (disabled | 0x20);
+            bool ok = true;
+            if (enableNow) {
+                ok = rtl2832WriteRegExact(m_dev, 0, 0x19, disabled)
+                  && rtl2832WriteRegExact(m_dev, 0, 0x17, (uint8_t) target)
+                  && rtl2832WriteRegExact(m_dev, 0, 0x19, disabled);
+                if (ok) {
+                    QThread::msleep(5);
+                    ok = rtl2832WriteRegExact(m_dev, 0, 0x19, enabled);
+                }
+            } else {
+                ok = rtl2832WriteRegExact(m_dev, 0, 0x19, disabled);
+            }
+            if (ok) {
+                const uint8_t final19 = enableNow ? enabled : disabled;
+                m_p0_19.store((int) final19);
+                for (int f = 0; f < kRtl2832AgcFieldCount; f++) {
+                    const QString key = QString::fromLatin1(kRtl2832AgcFields[f].key);
+                    if (key == QLatin1String("dagc_gain_on")) m_rtlAgcVal[f].store(target);
+                    else if (key == QLatin1String("dagc_speed")) m_rtlAgcVal[f].store(speed);
+                    else if (key == QLatin1String("p0_19")) m_rtlAgcVal[f].store((int) final19);
+                }
+                chipTouched = true;
+                qDebug("RTLSDRThread::applySettings: DAGC restart ok enable=%d target=%d speed=%d p0_19=0x%02x",
+                       enableNow ? 1 : 0, target, speed, (unsigned) final19);
+            } else {
+                qWarning("RTLSDRThread::applySettings: DAGC restart sequence failed (enable=%d target=%d speed=%d)",
+                         enableNow ? 1 : 0, target, speed);
             }
         }
     }

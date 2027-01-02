@@ -1186,19 +1186,32 @@ static void rtlsdrFreezeSwAgcStages(
 static QString rtlsdrMergeManualIfNcoFields(
         const QString &previous, const QString &incoming, bool explicitRtlAgc)
 {
+    // SAGC owns the manual IF AGC word while it is running; keep those fields from the
+    // previous settings. Every other rtlAgc field (DAGC target/speed, DAGC-off DVGA code,
+    // p0_19, manual NCO bytes, ...) is not owned by SAGC and must be allowed to update,
+    // otherwise a DAGC target change while SAGC is active is silently reverted to the old
+    // value (observed as the target snapping back to 0x13/19).
     QString merged = previous;
-    const char *keys[] = { "p1_19", "p1_1a", "p1_1b" };
+    const QStringList ncoKeys = { QStringLiteral("p1_19"), QStringLiteral("p1_1a"),
+                                  QStringLiteral("p1_1b") };
     if (explicitRtlAgc) {
-        for (const char *k : keys) {
-            merged = fieldStringRemove(merged, QString::fromLatin1(k));
+        for (const QString &k : ncoKeys) {
+            merged = fieldStringRemove(merged, k);
         }
     }
     const QMap<QString, int> in = parseFieldString(incoming);
-    for (const char *k : keys) {
-        const QString key = QString::fromLatin1(k);
-        if (in.contains(key)) {
-            merged = fieldStringSet(merged, key, in.value(key));
+    for (QMap<QString, int>::const_iterator it = in.constBegin(); it != in.constEnd(); ++it) {
+        const QString &key = it.key();
+        if (key == QLatin1String("if_agc_man")
+            || key == QLatin1String("if_agc_man_hi")
+            || key == QLatin1String("if_agc_man_lo")) {
+            continue; // owned by SAGC while it is running
         }
+        if (explicitRtlAgc && ncoKeys.contains(key)) {
+            merged = fieldStringSet(merged, key, it.value());
+            continue;
+        }
+        merged = fieldStringSet(merged, key, it.value());
     }
     return merged;
 }
