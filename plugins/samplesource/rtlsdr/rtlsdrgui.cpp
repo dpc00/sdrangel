@@ -1492,6 +1492,8 @@ void RTLSDRGui::displaySettings()
 		if (m_sDagcGainOff) {
 			const QSignalBlocker b(m_sDagcGainOff);
 			m_sDagcGainOff->setValue(qBound(0, dagcMap.value("dagc_gain_off", 0x10), 127));
+			// p0 0x18 is inactive while the DAGC loop owns the DVGA.
+			m_sDagcGainOff->setEnabled(m_rawAccess && !m_settings.m_agc);
 		}
 		if (m_comboDagcSpeed) {
 			int speed = dagcMap.value("dagc_speed", -1);
@@ -1672,10 +1674,14 @@ void RTLSDRGui::applyGainStaircase(int pos)
     m_settingsKeys.append("mixGainMode");
     if (!m_settings.m_swAgc)
     {
-        // Manual mode: the main Gain slider also drives the VGA pin word and DVGA code in tandem.
+        // Manual mode: the main Gain slider also drives the VGA pin word and, while the DAGC
+        // loop is off, the DVGA code in tandem. With DAGC on the loop owns DVGA (p0 0x17/0x18
+        // is the loop domain) so leave the manual p0 0x18 code untouched.
         m_settings.m_vgaMode = true;
         m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, vgaWord);
-        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_off", dvgaCode);
+        if (!m_settings.m_agc) {
+            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_off", dvgaCode);
+        }
         if (m_dVgaCode) {
             const QSignalBlocker b(m_dVgaCode);
             m_dVgaCode->setRange(0, 100);
@@ -2779,7 +2785,7 @@ void RTLSDRGui::setupAdvancedDialog()
                 kRtlSdrDvgaMaxCode);
         stageRow(3, tr("DVGA"), &m_dDvga, s_dvgaPercent(dvgaInit),
                  nullptr, false, QString(), &m_rbDvgaVal, &m_rbDvgaDb, &m_rbDvgaPct,
-                 tr("DVGA gain (RTL2832U page 0 0x18, DAGC off): code 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB."));
+                 tr("Manual DVGA gain (RTL2832U page 0 0x18, active only with DAGC off): code 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB. Shows -- while the DAGC loop owns DVGA."));
     }
     // DAGC (dagc_val readback): RTL2832U page 3 0x05[7:0] (Linux regmap DVBT_DAGC_VAL) is
     // read-only. Datasheet Table 10: linear voltage gain = dagc_val / 16; dB = 20 log10(dagc_val / 16).
@@ -2789,8 +2795,8 @@ void RTLSDRGui::setupAdvancedDialog()
     // loop owns dagc_val. Keep the knob readback-only until that write path is verified.
     stageRow(4, tr("DAGC"), &m_dDagc, 0,
              nullptr, false, QString(), &m_rbDagcVal, &m_rbDagcDb, &m_rbDagcPct,
-             tr("dagc_val (DVBT_DAGC_VAL, RTL2832U page 3 0x05[7:0], read-only): linear voltage gain = dagc_val / 16, "
-                "dB = 20 log10(dagc_val / 16). Readback only; DVBT_DAGC_TRG_VAL write path not implemented yet."),
+             tr("DAGC loop gain readback (dagc_val, RTL2832U page 3 0x05[7:0], read-only, active only while D is on): "
+                "linear voltage gain = dagc_val / 16, dB = 20 log10(dagc_val / 16). Shows -- while DAGC is off."),
              255);
     if (m_dDagc) {
         m_dDagc->setEnabled(false);
@@ -3887,9 +3893,17 @@ void RTLSDRGui::updateRegisterReadback()
         if (m_dVgaCode) m_dVgaCode->setEnabled(m_rawAccess && !m_settings.m_swAgc);
     }
 
-    // DVGA row: RTL2832U page 0 0x18 (DAGC off). The thread's live field cache is updated by
-    // both manual writes and the SAGC ladder, so this shows the applied DVGA code.
-    {
+    // DVGA row: RTL2832U page 0 0x18 (manual DVGA, DAGC off). When the DAGC loop is on it owns
+    // the DVGA and this manual code is inactive; the DAGC row below shows the loop output.
+    if (m_settings.m_agc) {
+        if (followChip && m_dDvga) {
+            const QSignalBlocker b(m_dDvga);
+            m_dDvga->setValue(0);
+        }
+        setStageReadback(m_rbDvgaVal, m_rbDvgaDb, m_rbDvgaPct,
+            QStringLiteral("--"), QStringLiteral("--"), QStringLiteral("--"));
+        if (m_dDvga) m_dDvga->setEnabled(false);
+    } else {
         const int dagcOffIdx = rtlAgcFieldIndex("dagc_gain_off");
         int code = (dagcOffIdx >= 0 && m_sampleSource)
                 ? m_sampleSource->getRtlAgcField(dagcOffIdx) : -1;
@@ -3906,18 +3920,18 @@ void RTLSDRGui::updateRegisterReadback()
             QString::number(code),
             QString::number(rtlSdrDvgaGainDb(code), 'f', 2) + QStringLiteral(" dB"),
             QString::number(s_dvgaPercent(code)) + QStringLiteral("%"));
-        if (m_dDvga) m_dDvga->setEnabled(m_rawAccess && !m_settings.m_swAgc && !m_settings.m_agc);
+        if (m_dDvga) m_dDvga->setEnabled(m_rawAccess && !m_settings.m_swAgc);
     }
 
-    // DGA row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Datasheet Table 10:
+    // DAGC row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Active only while DAGC is on;
     // linear voltage gain = dagc_val / 16, so dB = 20 log10(dagc_val / 16); 0 = no gain.
     {
         const int dagcVal = m_sampleSource ? m_sampleSource->getRtlAgcDagcVal() : -1;
         if (m_dDagc) {
             const QSignalBlocker b(m_dDagc);
-            m_dDagc->setValue(dagcVal >= 0 ? qBound(0, dagcVal, 255) : 0);
+            m_dDagc->setValue((m_settings.m_agc && dagcVal >= 0) ? qBound(0, dagcVal, 255) : 0);
         }
-        if (dagcVal < 0) {
+        if (!m_settings.m_agc || dagcVal < 0) {
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
                 QStringLiteral("--"), QStringLiteral("--"), QStringLiteral("--"));
         } else {

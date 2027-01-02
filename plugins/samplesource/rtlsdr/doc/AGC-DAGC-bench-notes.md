@@ -319,6 +319,13 @@ response is speed-dependent: at 1090 MHz, gain 490, target 4, speed 0 held peak
 at every speed. The GUI speed handler now explicitly rewrites `p0_19` bit 5 and
 `dagc_gain_on` so a speed change cannot disturb DAGC enable/target.
 
+Control ownership in the Gain controls grid: while DAGC is on, the DAGC loop owns the
+DVGA stage, so the Gain slider no longer updates `p0 0x18`, the DVGA row shows `--`
+with its dial disabled, the DAGC-off spinbox is disabled, and the DAGC row
+(`dagc_val`) is the active readout. While DAGC is off, the DVGA row is active and the
+DAGC row shows `--`. This prevents the misleading state where a manual gain change
+appeared to set DVGA to 50% while the DAGC loop was actually driving the stage.
+
 ## AAGC in one paragraph
 
 AAGC is the RTL2832U's **analog** automatic gain control block (datasheet section 8.1):
