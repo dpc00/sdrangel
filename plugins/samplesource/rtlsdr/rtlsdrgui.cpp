@@ -2267,7 +2267,6 @@ void RTLSDRGui::setupRegisterPanel()
     m_cAgcExt->setToolTip(tr("Digital AGC (DAGC), RTL2832U page 0 0x19 bit 5 (rtlsdr_set_agc_mode).\n"
                              "Regulates output level to the target in p0 0x17 (plugin default 4 = 0x04, avoids clipping on pulsed ADS-B; 0x13 is the hotter chip default).\n"
                              "On pulsed ADS-B targets above 0x04 saturate the loop and clip; plugin default is 0x04."));
-    m_dDagcButtonToolTip = m_cAgcExt->toolTip();
     connect(m_cAgcExt, &ButtonSwitch::toggled, this, [this](bool on) {
         m_settings.m_agc = on;
         if (on) {
@@ -3406,94 +3405,6 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
 // MIX, VGA, DVGA) with the selected distribution plan. When off, the last applied stages
 // are frozen as the manual setting. This slot only displays the output and verified word; it
 // does not run the control loop.
-void RTLSDRGui::updateDagcGainIndicator()
-{
-    if (!m_rawAccess || !m_settings.m_agc || m_settings.m_swAgc || !m_sampleSource) {
-        if (m_dagcGainState != 0) {
-            m_dagcGainState = 0;
-            ui->gain->setStyleSheet(QString());
-            ui->gainText->setStyleSheet(QString());
-            if (m_cAgcExt) {
-                m_cAgcExt->resetColor();
-                m_cAgcExt->setToolTip(m_dDagcButtonToolTip);
-            }
-        }
-        ui->gainText->setToolTip(tr("Reference gain (dB)"));
-        return;
-    }
-
-    const int dagcVal = m_sampleSource->getRtlAgcDagcVal();
-    const float clipPct = qMax(m_sampleSource->getClipPercent(),
-                               m_sampleSource->getWindowClipPercent());
-    int state = 0;
-    QString sliderColor;
-    QString buttonColor;
-    QString buttonText = QStringLiteral("#ffffff");
-    QString status;
-    if (dagcVal < 0) {
-        state = 0;
-        status = tr("DAGC readback unavailable");
-    } else if (clipPct > 0.005f) {
-        state = 3;
-        sliderColor = QStringLiteral("#ff3b30");
-        buttonColor = QStringLiteral("#e67e22");
-        buttonText = QStringLiteral("#111111");
-        status = tr("DAGC clipping - lower gain slider (clip %1%)")
-                .arg(clipPct, 0, 'f', 2);
-    } else if (dagcVal <= 15) {
-        state = 3;
-        sliderColor = QStringLiteral("#ff3b30");
-        buttonColor = QStringLiteral("#e67e22");
-        buttonText = QStringLiteral("#111111");
-        status = tr("DAGC at low rail (dagc_val %1) - lower gain slider")
-                .arg(dagcVal);
-    } else if (dagcVal >= 240) {
-        state = 2;
-        sliderColor = QStringLiteral("#ffb000");
-        buttonColor = QStringLiteral("#d29922");
-        buttonText = QStringLiteral("#111111");
-        status = tr("DAGC pegged high (dagc_val %1) - raise gain slider")
-                .arg(dagcVal);
-    } else {
-        state = 1;
-        sliderColor = QStringLiteral("#00e676");
-        buttonColor = QStringLiteral("#ff1a1a");
-        status = tr("DAGC in AGC range (dagc_val %1, clip 0%) - loop regulating")
-                .arg(dagcVal);
-    }
-
-    ui->gainText->setToolTip(status);
-    if (m_cAgcExt) m_cAgcExt->setToolTip(status + QStringLiteral("\n") + m_dDagcButtonToolTip);
-    if (state != m_dagcGainState) {
-        m_dagcGainState = state;
-        if (state == 0) {
-            ui->gain->setStyleSheet(QString());
-            ui->gainText->setStyleSheet(QString());
-            if (m_cAgcExt) m_cAgcExt->resetColor();
-        } else {
-            // Color the slider itself with a fat groove and bright fill; do not color the
-            // small gain text label (too few changed pixels on the dark panel).
-            const QString sliderStyle = QStringLiteral(
-                    "QSlider { min-height: 22px; } "
-                    "QSlider::groove:horizontal { height: 10px; background: #2e2e2e; "
-                    "border: 1px solid #111111; border-radius: 4px; margin: 2px 0; } "
-                    "QSlider::sub-page:horizontal { background: %1; border: 1px solid %1; "
-                    "border-radius: 4px; } "
-                    "QSlider::add-page:horizontal { background: #3a3a3a; border: 1px solid #111111; "
-                    "border-radius: 4px; } "
-                    "QSlider::handle:horizontal { background: #f0f0f0; border: 2px solid %1; "
-                    "width: 16px; margin: -8px 0; border-radius: 5px; }")
-                    .arg(sliderColor);
-            ui->gain->setStyleSheet(sliderStyle);
-            ui->gainText->setStyleSheet(QString());
-            if (m_cAgcExt) {
-                m_cAgcExt->setStyleSheet(QStringLiteral(
-                        "QToolButton { background-color: %1; color: %2; font-weight: bold; "
-                        "border: 1px solid %1; }").arg(buttonColor, buttonText));
-            }
-        }
-    }
-}
 void RTLSDRGui::updateSwAgcReadback()
 {
     if (!m_rbSwAgc) return;
@@ -4155,7 +4066,6 @@ void RTLSDRGui::updateRegisterReadback()
     if (followChip) {
         displayGains();
     }
-    updateDagcGainIndicator();
 }
 
 // ---- auto gain -------------------------------------------------------------------------

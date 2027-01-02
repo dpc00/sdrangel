@@ -85,7 +85,6 @@ private:
     void updateLevelTable(bool valid, float winRms, float winPeak, float winClip,
                           float latRms, float latPeak, float latClip);
     void updateSwAgcReadback();
-    void updateDagcGainIndicator();
     void clearManualIfNcoOverride();
     float currentTotalGainDb(bool *approx = nullptr) const;
     QDial *m_dLnaGain = nullptr;
@@ -169,10 +168,8 @@ private:
     QTabWidget *m_advancedTabs = nullptr;
     bool m_rawAccess = true;
     bool m_agcGainLadder = false;   // R820T/R828D: stage-ordered AGC-like gain ladder
-    int m_dagcGainState = -1;       // -1 unset, 0 neutral, 1 OK, 2 pegged, 3 clip/low
     bool m_gainSliderDragging = false;
     QElapsedTimer m_gainDragHold;
-    QString m_dDagcButtonToolTip;
     ButtonSwitch *m_cAgcExt = nullptr;
     QVector<QWidget*> m_wideWidgets;
     ButtonSwitch *m_wideToggle = nullptr;
