@@ -1,10 +1,10 @@
-﻿///////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////////
 // Copyright (C) 2012 maintech GmbH, Otto-Hahn-Str. 15, 97204 Hoechberg, Germany //
 // written by Christian Daniel                                                   //
 // Copyright (C) 2014-2015 John Greb <hexameron@spam.no>                         //
 // Copyright (C) 2015-2022 Edouard Griffiths, F4EXB <f4exb06@gmail.com>          //
 // Copyright (C) 2021-2023 Jon Beniston, M7RCE <jon@beniston.com>                //
-// Copyright (C) 2021 Kacper MichajÃ…â€šow <kasper93@gmail.com>                      //
+// Copyright (C) 2021 Kacper MichajÅ‚ow <kasper93@gmail.com>                      //
 //                                                                               //
 // This program is free software; you can redistribute it and/or modify          //
 // it under the terms of the GNU General Public License as published by          //
@@ -416,7 +416,7 @@ public:
         QVBoxLayout *left = new QVBoxLayout();
         mainRow->addLayout(left, 0);
 
-        QGroupBox *tapBox = new QGroupBox(tr("RTL2832U IF FIR â€” 16 half-taps (outer â†’ centre)"), this);
+        QGroupBox *tapBox = new QGroupBox(tr("RTL2832U IF FIR — 16 half-taps (outer → centre)"), this);
         QGridLayout *tapGrid = new QGridLayout(tapBox);
         tapGrid->setHorizontalSpacing(8);
         tapGrid->setVerticalSpacing(4);
@@ -1487,7 +1487,7 @@ void RTLSDRGui::displaySettings()
 		const QMap<QString, int> dagcMap = parseFieldString(m_settings.m_rtlAgc);
 		if (m_sDagcGainOn) {
 			const QSignalBlocker b(m_sDagcGainOn);
-			m_sDagcGainOn->setValue(qBound(1, dagcMap.value("dagc_gain_on", 0x13), 255));
+			m_sDagcGainOn->setValue(qBound(1, dagcMap.value("dagc_gain_on", 0x04), 255));
 		}
 		if (m_sDagcGainOff) {
 			const QSignalBlocker b(m_sDagcGainOff);
@@ -2239,8 +2239,8 @@ void RTLSDRGui::setupRegisterPanel()
     m_cAgcExt->setFixedSize(20, 20);
     m_cAgcExt->setChecked(m_settings.m_agc);
     m_cAgcExt->setToolTip(tr("Digital AGC (DAGC), RTL2832U page 0 0x19 bit 5 (rtlsdr_set_agc_mode).\n"
-                             "Regulates output level to the target in p0 0x17 (default 0x13 = -11.7 dBFS smooth signals).\n"
-                             "On pulsed ADS-B the default target saturates the loop and clips; lower the DAGC target (p0 0x17 to 0x02..0x04) in the settings dialog to tame it."));
+                             "Regulates output level to the target in p0 0x17 (plugin default 4 = 0x04, avoids clipping on pulsed ADS-B; 0x13 is the hotter chip default).\n"
+                             "On pulsed ADS-B targets above 0x04 saturate the loop and clip; plugin default is 0x04."));
     connect(m_cAgcExt, &ButtonSwitch::toggled, this, [this](bool on) {
         m_settings.m_agc = on;
         if (on) {
@@ -2262,12 +2262,12 @@ void RTLSDRGui::setupRegisterPanel()
         {
             // Publish the displayed target and speed with the D toggle. Otherwise the
             // settings string may not carry dagc_gain_on/dagc_speed yet, so the target shown
-            // in the dialog (default 0x13) is never written to p0 0x17, and the raw
+            // in the dialog (plugin default 0x04) is never written to p0 0x17, and the raw
             // rtlsdr_set_agc_mode call clears the speed bits in p0 0x19.
             const QMap<QString, int> map = parseFieldString(m_settings.m_rtlAgc);
             const int target = m_sDagcGainOn
                     ? m_sDagcGainOn->value()
-                    : map.value(QStringLiteral("dagc_gain_on"), 0x13);
+                    : map.value(QStringLiteral("dagc_gain_on"), 0x04);
             int speed = m_comboDagcSpeed ? m_comboDagcSpeed->currentIndex()
                                          : map.value(QStringLiteral("dagc_speed"), -1);
             if (speed < 0) {
@@ -2850,7 +2850,7 @@ void RTLSDRGui::setupAdvancedDialog()
     // ---- DVGA and Digital AGC (DAGC) registers ----
     // p0 0x18 is the manual DVGA gain code while DAGC is off (linear voltage gain = code / 16:
     // 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB); p0 0x17 is the regulated level target while
-    // DAGC is on (default 0x13 ~ -11.7 dBFS); p0 0x19[4:3] is the loop speed. Verified on the
+    // DAGC is on (plugin default 0x04 to avoid pulsed-signal clipping); p0 0x19[4:3] is the loop speed. Verified on the
     // NESDR SMArt v5 on 2027-01-01.
     QGroupBox *dagcBox = new QGroupBox(tr("DVGA / Digital AGC (DAGC)"), page);
     QFormLayout *dagcForm = new QFormLayout(dagcBox);
@@ -2858,8 +2858,8 @@ void RTLSDRGui::setupAdvancedDialog()
     const QMap<QString, int> dagcFields = parseFieldString(m_settings.m_rtlAgc);
     m_sDagcGainOn = new QSpinBox(dagcBox);
     m_sDagcGainOn->setRange(1, 255);
-    m_sDagcGainOn->setValue(qBound(1, dagcFields.value("dagc_gain_on", 0x13), 255));
-    m_sDagcGainOn->setToolTip(tr("DAGC target/gain while DAGC is on (p0 0x17). Default 0x13 = -11.7 dBFS on steady signals; lower values regulate to a lower output level. ADS-B sweet spot 0x02..0x04 stops max-gain clipping."));
+    m_sDagcGainOn->setValue(qBound(1, dagcFields.value("dagc_gain_on", 0x04), 255));
+    m_sDagcGainOn->setToolTip(tr("DAGC target/gain while DAGC is on (p0 0x17). Plugin default 4 (0x04) avoids clipping on pulsed ADS-B; 0x13 is the hotter chip default and clips pulses."));
     dagcForm->addRow(tr("DAGC target (p0 0x17)"), m_sDagcGainOn);
     connect(m_sDagcGainOn, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
         m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_on", v);

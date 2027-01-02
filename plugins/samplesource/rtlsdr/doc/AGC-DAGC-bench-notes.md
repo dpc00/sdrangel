@@ -330,6 +330,10 @@ target, so adjust target/headroom accordingly). On steady 94.7 MHz FM the target
 at every speed. The GUI speed handler now explicitly rewrites `p0_19` bit 5 and
 `dagc_gain_on` so a speed change cannot disturb DAGC enable/target.
 
+The plugin-side default DAGC target (`dagc_gain_on`, p0 0x17) is **4 (0x04)**: target 4
+gave the only consistently clip-free ADS-B result in the sweeps; 0x13 is the hotter
+chip/Realtek default and clips pulses. Do not reset it to 0x13 in restore/test paths.
+
 DAGC setting changes use an explicit restart sequence in the control thread: clear
 `p0 0x19[5]`, write the target `p0 0x17`, write the new speed bits with bit 5 still
 clear, wait 5 ms, then set bit 5 to re-enable. This runs on every target/speed change
