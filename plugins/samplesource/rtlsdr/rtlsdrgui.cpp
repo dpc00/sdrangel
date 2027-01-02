@@ -2814,17 +2814,18 @@ void RTLSDRGui::setupAdvancedDialog()
                  tr("Manual DVGA gain (RTL2832U page 0 0x18, active only with DAGC off): code 16 = 0 dB, 127 = +17.99 dB, 1 = -24.08 dB. Shows -- while the DAGC loop owns DVGA."));
     }
     // DAGC (dagc_val readback): RTL2832U page 3 0x05[7:0] (Linux regmap DVBT_DAGC_VAL) is
-    // read-only. Datasheet Table 10 gives dagc_val / 16 for the DAGC block, but bench comparison
-    // at identical analog stages measured a fixed -9.54 dB offset against manual DVGA 0 dB, so
-    // display relative gain as 20 log10(dagc_val / 48): code 48 = 0 dB, matching SAGC's DVGA 0 dB.
+    // read-only. Measured in SDR mode it is an internal DAGC loop value, not a trustworthy
+    // applied gain: it can swing over a huge range while output RMS/peak stay steady with zero
+    // clip, and p1 0x12 moves it without changing output. Show the raw code only and do not
+    // convert it to dB/percent or include it in Gain total.
     // The documented DAGC enable is en_dagc page 1 0x11[0]; the Gain-row D button drives page 0
     // 0x19[5] via rtlsdr_set_agc_mode(). The undocumented target DVBT_DAGC_TRG_VAL (page 1
     // 0x12[7:0]) is staged with DAGC off and applied when DAGC is enabled; while DAGC is on the
     // loop owns dagc_val. Keep the knob readback-only until that write path is verified.
     stageRow(4, tr("DAGC"), &m_dDagc, 0,
              nullptr, false, QString(), &m_rbDagcVal, &m_rbDagcDb, &m_rbDagcPct,
-             tr("DAGC loop gain readback (dagc_val, RTL2832U page 3 0x05[7:0], read-only, active only while D is on): "
-                "gain relative to DVGA 0 dB = 20 log10(dagc_val / 48) (code 48 = 0 dB; bench-measured fixed 9.54 dB offset vs the datasheet's dagc_val/16); signed percentage is relative to the +14.51 dB maximum at code 255, so codes below 48 show negative percent. Shows -- while DAGC is off."),
+             tr("DAGC raw internal loop value (dagc_val, RTL2832U page 3 0x05[7:0], read-only, active only while D is on). "
+                "Measured in SDR mode to fluctuate/hunt while output level stays steady, so it is not shown as applied gain or included in Gain total. Shows -- while DAGC is off."),
              255);
     if (m_dDagc) {
         m_dDagc->setEnabled(false);
@@ -3377,17 +3378,11 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
         }
         vgaDb = r82xxIfAgcRawToGainDb(word);
     }
-    float dagcDb = 0.0f;
     float dvgaDb = 0.0f;
     if (m_settings.m_agc) {
-        const int dagcVal = m_sampleSource->getRtlAgcDagcVal();
-        if (dagcVal < 0) {
-            approximate = true;
-        } else if (dagcVal == 0) {
-            dagcDb = -std::numeric_limits<float>::infinity();
-        } else {
-            dagcDb = 20.0f * std::log10((float) dagcVal / (float) kRtlSdrDagcUnityCode);
-        }
+        // DAGC owns DVGA; dagc_val is an internal loop value, not a reliable applied gain,
+        // so leave the DVGA contribution unknown and mark the total approximate.
+        approximate = true;
     } else {
         int code = -1;
         const int dagcOffIdx = rtlAgcFieldIndex("dagc_gain_off");
@@ -3399,7 +3394,7 @@ float RTLSDRGui::currentTotalGainDb(bool *approx) const
         dvgaDb = rtlSdrDvgaGainDb(code);
     }
     if (approx) *approx = approximate;
-    return lnaDb + mixDb + vgaDb + dagcDb + dvgaDb;
+    return lnaDb + mixDb + vgaDb + dvgaDb;
 }
 
 // SAGC: the device thread measures sample RMS and clipping and produces a floating-point
@@ -3951,8 +3946,8 @@ void RTLSDRGui::updateRegisterReadback()
         if (m_dDvga) m_dDvga->setEnabled(m_rawAccess && !m_settings.m_swAgc);
     }
 
-    // DAGC row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Active only while DAGC is on;
-    // displayed relative to DVGA 0 dB as 20 log10(dagc_val / 48): code 48 = 0 dB, 0 = -inf.
+    // DAGC row: RTL2832U page 3 0x05 dagc_val [7:0] (read-only). Internal loop value; show raw
+    // code only (dB and percent are not trustworthy applied-gain measures in SDR mode).
     {
         const int dagcVal = m_sampleSource ? m_sampleSource->getRtlAgcDagcVal() : -1;
         if (m_dDagc) {
@@ -3963,21 +3958,8 @@ void RTLSDRGui::updateRegisterReadback()
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
                 QStringLiteral("--"), QStringLiteral("--"), QStringLiteral("--"));
         } else {
-            const double dagcDb = dagcVal > 0
-                ? 20.0 * std::log10((double) dagcVal / (double) kRtlSdrDagcUnityCode)
-                : -std::numeric_limits<double>::infinity();
-            const QString dbText = dagcVal > 0
-                ? QString::number(dagcDb, 'f', 2) + QStringLiteral(" dB")
-                : QStringLiteral("-inf dB");
-            // Percentage is the signed dB gain against the maximum +14.51 dB (code 255)
-            // relative to DVGA 0 dB, matching the other stage readbacks' dB-fraction scale.
-            const double dagcMaxDb = 20.0 * std::log10(255.0 / (double) kRtlSdrDagcUnityCode);
-            const QString pctText = dagcVal > 0
-                ? QString::number(qBound(-999, (int) std::lround(dagcDb * 100.0 / dagcMaxDb), 100))
-                    + QStringLiteral("%")
-                : QStringLiteral("-inf%");
             setStageReadback(m_rbDagcVal, m_rbDagcDb, m_rbDagcPct,
-                QString::number(dagcVal), dbText, pctText);
+                QString::number(dagcVal), QStringLiteral("--"), QStringLiteral("--"));
         }
     }
 
