@@ -301,6 +301,17 @@ max-gain/clipping failure. The GUI settings dialog now exposes `DAGC target (p0 
 available through the API `rtlAgc` field string as `dagc_gain_on`, `dagc_speed` and
 `dagc_gain_off`.
 
+The Gain-row **D** toggle now publishes the displayed `dagc_gain_on` target,
+`dagc_speed` and a full `p0 0x19` value (preserving bits 0/2 and setting bit 5 and the
+speed bits). Previously enabling D only sent `agc`, so if `rtlAgc` did not yet contain
+the DAGC fields the shown target was never written to `p0 0x17`, and
+`rtlsdr_set_agc_mode()` wrote `0x25`, clearing the speed bits. Live verification at
+94.7 MHz FM with DAGC on (target 19, speed slowest, `p1_12=0x39`): sweeping the gain
+slider from 0 to 586 dB made `dagc_val` drop 255 -> 52 -> 10 -> 4 while output RMS
+stayed at -11.7 dBFS. On pulsed 1090 MHz ADS-B the loop sits at 255 at low/moderate
+gain because the average pulse level is below target, and backs off at high gain
+(255 -> 82 -> 45 -> 12 at gain 340/450/496/586 after settling).
+
 ## AAGC in one paragraph
 
 AAGC is the RTL2832U's **analog** automatic gain control block (datasheet section 8.1):

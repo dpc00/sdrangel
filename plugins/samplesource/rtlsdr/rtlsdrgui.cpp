@@ -2245,7 +2245,7 @@ void RTLSDRGui::setupRegisterPanel()
                 const int word = m_dVgaCode ? s_vgaWordFromPercent(m_dVgaCode->value())
                                             : pinWordFromSettings(m_settings.m_rtlAgc);
                 m_settings.m_rtlAgc = pinWordString(m_settings.m_rtlAgc, word);
-                m_settingsKeys.append("rtlAgc");
+                if (!m_settingsKeys.contains("rtlAgc")) m_settingsKeys.append("rtlAgc");
             }
             if (m_cSwAgc) { const QSignalBlocker b(m_cSwAgc); m_cSwAgc->setChecked(false); }
             m_settingsKeys.append("swAgc");
@@ -2254,14 +2254,31 @@ void RTLSDRGui::setupRegisterPanel()
         m_regEditHold.restart();
         m_settingsKeys.append("agc");
         {
+            // Publish the displayed target and speed with the D toggle. Otherwise the
+            // settings string may not carry dagc_gain_on/dagc_speed yet, so the target shown
+            // in the dialog (default 0x13) is never written to p0 0x17, and the raw
+            // rtlsdr_set_agc_mode call clears the speed bits in p0 0x19.
             const QMap<QString, int> map = parseFieldString(m_settings.m_rtlAgc);
-            if (map.contains("p0_19")) {
-                const int p019 = on ? (map.value("p0_19") | 0x20) : (map.value("p0_19") & ~0x20);
-                m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "p0_19", p019);
-                m_settingsKeys.append("rtlAgc");
-            } else if (map.contains("dagc_speed")) {
-                m_settingsKeys.append("rtlAgc");
+            const int target = m_sDagcGainOn
+                    ? m_sDagcGainOn->value()
+                    : map.value(QStringLiteral("dagc_gain_on"), 0x13);
+            int speed = m_comboDagcSpeed ? m_comboDagcSpeed->currentIndex()
+                                         : map.value(QStringLiteral("dagc_speed"), -1);
+            if (speed < 0) {
+                speed = map.contains(QStringLiteral("p0_19"))
+                        ? ((map.value(QStringLiteral("p0_19")) >> 3) & 3) : 0;
             }
+            speed = qBound(0, speed, 3);
+            const int base019 = map.contains(QStringLiteral("p0_19"))
+                    ? map.value(QStringLiteral("p0_19")) : 0x05;
+            const int p019 = (base019 & ~0x38) | (speed << 3) | (on ? 0x20 : 0x00);
+            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc,
+                                                  QStringLiteral("dagc_gain_on"), target);
+            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc,
+                                                  QStringLiteral("dagc_speed"), speed);
+            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc,
+                                                  QStringLiteral("p0_19"), p019);
+            if (!m_settingsKeys.contains("rtlAgc")) m_settingsKeys.append("rtlAgc");
         }
         sendSettings();
     });
