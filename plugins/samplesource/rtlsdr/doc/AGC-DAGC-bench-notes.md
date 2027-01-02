@@ -312,6 +312,13 @@ stayed at -11.7 dBFS. On pulsed 1090 MHz ADS-B the loop sits at 255 at low/moder
 gain because the average pulse level is below target, and backs off at high gain
 (255 -> 82 -> 45 -> 12 at gain 340/450/496/586 after settling).
 
+DAGC speed changes preserve the target and enable bit, but on pulsed ADS-B the loop
+response is speed-dependent: at 1090 MHz, gain 490, target 4, speed 0 held peak
+-5.9 dBFS / 0% clip while speed 2/3 pushed peak to +3.1 dBFS / 0.01-0.03% clip
+(target 19 held -11.4 dBFS at all speeds). On steady 94.7 MHz FM the target held
+at every speed. The GUI speed handler now explicitly rewrites `p0_19` bit 5 and
+`dagc_gain_on` so a speed change cannot disturb DAGC enable/target.
+
 ## AAGC in one paragraph
 
 AAGC is the RTL2832U's **analog** automatic gain control block (datasheet section 8.1):

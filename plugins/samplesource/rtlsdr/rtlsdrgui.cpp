@@ -2871,15 +2871,21 @@ void RTLSDRGui::setupAdvancedDialog()
         dagcSpeed = (dagcFields.value("p0_19") >> 3) & 3;
     }
     m_comboDagcSpeed->setCurrentIndex(qBound(0, dagcSpeed < 0 ? 0 : dagcSpeed, 3));
-    m_comboDagcSpeed->setToolTip(tr("DAGC loop gain/speed (p0 0x19 bits 4:3): 00 = 2^-10 slowest ... 11 = 2^-7 fastest."));
+    m_comboDagcSpeed->setToolTip(tr("DAGC loop gain/speed (p0 0x19 bits 4:3): 00 = 2^-10 slowest ... 11 = 2^-7 fastest.\nFaster speeds can overshoot/clip pulsed ADS-B; slowest is recommended for pulse signals."));
     dagcForm->addRow(tr("DAGC speed (p0 0x19[4:3])"), m_comboDagcSpeed);
     connect(m_comboDagcSpeed, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         const int speed = qBound(0, idx, 3);
-        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_speed", speed);
         const QMap<QString, int> map = parseFieldString(m_settings.m_rtlAgc);
-        if (map.contains("p0_19")) {
-            const int p019 = (map.value("p0_19") & ~0x18) | (speed << 3);
-            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "p0_19", p019);
+        const int base019 = map.contains(QStringLiteral("p0_19"))
+                ? map.value(QStringLiteral("p0_19")) : 0x05;
+        int p019 = (base019 & ~0x18) | (speed << 3);
+        if (m_settings.m_agc) p019 |= 0x20;
+        else p019 &= ~0x20;
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_speed", speed);
+        m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "p0_19", p019);
+        if (m_sDagcGainOn) {
+            m_settings.m_rtlAgc = fieldStringSet(m_settings.m_rtlAgc, "dagc_gain_on",
+                                                  m_sDagcGainOn->value());
         }
         m_regEditHold.restart();
         m_settingsKeys.append("rtlAgc");
