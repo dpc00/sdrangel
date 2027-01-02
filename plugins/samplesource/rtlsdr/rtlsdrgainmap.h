@@ -109,8 +109,8 @@ static inline int rtlSdrDvgaNearestCode(float gainDb)
 
 // Gain-distribution plans. The SAGC and manual ladder choose a total target gain in dB and
 // then split it across the R820T stages plus the RTL2832U DVGA according to the selected plan.
-// Equal percentage, equal dB share and equal step index spread the gain over all four stages;
-// the front-end cap modes keep the DVGA after VGA, and the six priority permutations fill
+// Every plan fills LNA/MIX/VGA first; DVGA is only the range extension above the analog
+// ceiling. The six priority permutations fill
 // LNA/MIX/VGA in the listed order with the DVGA taking whatever remains above 99.6 dB. AUTO
 // uses LNA-first for the ADS-B profile (weak-pulse sensitivity) and equal-percentage for
 // everything else and for the manual gain control. The live sweep in CHARACTERISATION.md
@@ -214,13 +214,20 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
     // ladder must allocate only the three analog stages. Without this the ladder placed a
     // DVGA share that was never written, and the readback snapped the slider down by it.
     const float capD = dagcOwnsDvga ? 0.0f : kRtlSdrDvgaMaxDb;
-    if (dagcOwnsDvga) {
-        const float analogMax = fixedTotal + capL + capM + capV;
-        if (targetDb > analogMax) targetDb = analogMax;
-    }
-    const float totalCap = capL + capM + capV + capD;
+    const float analogCap = capL + capM + capV;
+    const float analogMax = fixedTotal + analogCap;
+    const float maxTarget = analogMax + capD;
+    if (targetDb > maxTarget) targetDb = maxTarget;
+    // DVGA is the last-resort range extension: every distribution plan allocates the target
+    // across LNA/MIX/VGA first, and DVGA gets 0 dB unless the analog stages (or the stages not
+    // locked by hardware AGC plus VGA) cannot supply the requested total. This keeps weak-signal
+    // sensitivity in the analog front end instead of trading it for post-ADC digital gain.
+    const float excessDvgaDb = targetDb > analogMax ? (targetDb - analogMax) : 0.0f;
+    const float analogTargetDb = targetDb > analogMax ? analogMax : targetDb;
+    const float totalCap = analogCap;
     const float budgetDb = targetDb - fixedTotal;
-    const float remDb = budgetDb <= 0.0f ? 0.0f : (budgetDb < totalCap ? budgetDb : totalCap);
+    const float analogBudgetDb = analogTargetDb - fixedTotal;
+    const float remDb = analogBudgetDb <= 0.0f ? 0.0f : (analogBudgetDb < totalCap ? analogBudgetDb : totalCap);
     // When DVGA is unavailable the VGA word has to absorb the exact remainder, so round the
     // discrete LNA/MIX indices down instead of up. That keeps LNA+MIX <= target and avoids a
     // negative VGA remainder that only DVGA attenuation used to absorb.
@@ -247,12 +254,12 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
             bestM = nearestMix(pct * kRtlSdrMixMaxDb);
             mixDb = rtlsdrMixGainDb(bestM);
         }
-        dvgaDb = pct * capD;
+        dvgaDb = 0.0f;
     } else if (dist == RTL_SDR_GAIN_DIST_EQUAL_DB) {
         // Equal dB share across the available stages, with water-filling at each cap.
         float alloc[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-        const float cap[4] = { capL, capM, capV, capD };
-        bool open[4] = { capL > 0.0f, capM > 0.0f, true, true };
+        const float cap[4] = { capL, capM, capV, 0.0f };
+        bool open[4] = { capL > 0.0f, capM > 0.0f, true, false };
         float rem = remDb;
         for (int iter = 0; iter < 4; iter++) {
             const int n = (open[0] ? 1 : 0) + (open[1] ? 1 : 0)
@@ -285,7 +292,7 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
             bestM = nearestMix(alloc[1]);
             mixDb = rtlsdrMixGainDb(bestM);
         }
-        dvgaDb = alloc[3];
+        dvgaDb = 0.0f;
     } else if (dist == RTL_SDR_GAIN_DIST_EQUAL_INDEX) {
         // Same fraction of each discrete index range (LNA 0..15, MIX 0..14); DVGA takes the
         // same fraction of its positive gain range and VGA supplies the exact dB remainder.
@@ -302,19 +309,19 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
             bestM = bestM < 0 ? 0 : (bestM > kRtlSdrGainMaxMixIndex ? kRtlSdrGainMaxMixIndex : bestM);
             mixDb = rtlsdrMixGainDb(bestM);
         }
-        dvgaDb = frac * capD;
+        dvgaDb = 0.0f;
     } else if (dist == RTL_SDR_GAIN_DIST_CAP_75 || dist == RTL_SDR_GAIN_DIST_CAP_50
                || dist == RTL_SDR_GAIN_DIST_CAP_25) {
         // Balanced allocation with the LNA/MIX share capped at 75/50/25 % of their maximum.
-        // The back-end takes the rest: VGA first (50 dB), then DVGA; above VGA+DVGA capacity
-        // the front-end is allowed past the cap so the full 117.59 dB range is reachable.
+        // The back-end takes the rest in VGA; if the cap + VGA cannot reach the analog target
+        // the front-end is allowed past the cap. DVGA is added only above the analog ceiling.
         const float capFrac = dist == RTL_SDR_GAIN_DIST_CAP_75 ? 0.75f
                             : (dist == RTL_SDR_GAIN_DIST_CAP_50 ? 0.50f : 0.25f);
         const float feCap = capL + capM;
         const float fracAll = totalCap > 0.0f ? remDb / totalCap : 0.0f;
         const float feEqual = fracAll * feCap;
         const float feCapped = capFrac * feCap;
-        const float backendCap = capV + capD;
+        const float backendCap = capV;
         const float feNeededForBackend = remDb > backendCap ? remDb - backendCap : 0.0f;
         const float feTarget = std::fmax(std::fmin(feEqual, feCapped), feNeededForBackend);
         if (!lnaFixed && !mixFixed && feCap > 0.0f) {
@@ -351,9 +358,7 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
                 }
             }
         }
-        const float feOwnedDb = (lnaFixed ? 0.0f : lnaDb) + (mixFixed ? 0.0f : mixDb);
-        const float restDb = remDb - feOwnedDb;
-        dvgaDb = restDb > capV ? ((restDb - capV) < capD ? restDb - capV : capD) : 0.0f;
+        dvgaDb = 0.0f;
     } else {
         int order[3] = { 2, 1, 0 }; // VGA, MIX, LNA default
         switch (dist) {
@@ -382,11 +387,11 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
                 remaining -= take;
             }
         }
-        // DVGA is always the last stage in the priority plans; it only adds gain once the
-        // listed LNA/MIX/VGA order has exhausted its caps (above the old 99.6 dB range).
-        dvgaDb = remaining < 0.0f ? 0.0f : (remaining > capD ? capD : remaining);
+        // DVGA is filled only from the excess above the analog ceiling (handled below).
+        dvgaDb = 0.0f;
     }
 
+    dvgaDb = dagcOwnsDvga ? 0.0f : excessDvgaDb;
     int dvgaCode = dagcOwnsDvga ? kRtlSdrDvgaUnityCode : rtlSdrDvgaNearestCode(dvgaDb);
     float dvgaActualDb = dagcOwnsDvga ? 0.0f : rtlSdrDvgaGainDb(dvgaCode);
     const float ownedLnaDb = lnaFixed ? 0.0f : lnaDb;

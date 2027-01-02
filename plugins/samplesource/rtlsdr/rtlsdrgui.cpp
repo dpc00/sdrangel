@@ -2737,7 +2737,7 @@ void RTLSDRGui::setupAdvancedDialog()
     m_comboGainDistribution->addItem(tr("VGA > MIX > LNA (max headroom)"));
     m_comboGainDistribution->setCurrentIndex(qBound((int) RTL_SDR_GAIN_DIST_AUTO,
             m_settings.m_gainDistribution, (int) RTL_SDR_GAIN_DIST_COUNT - 1));
-    m_comboGainDistribution->setToolTip(tr("LNA/MIX/VGA/DVGA gain split. Equal plans include the DVGA stage; front-end caps and priority plans put DVGA after VGA."));
+    m_comboGainDistribution->setToolTip(tr("LNA/MIX/VGA/DVGA gain split. Every plan fills the analog stages first; DVGA stays at 0 dB unless the total target exceeds the analog range (LNA+MIX+VGA, 99.6 dB)."));
     connect(m_comboGainDistribution, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings.m_gainDistribution = idx;
         m_settingsKeys.append("gainDistribution");

@@ -393,11 +393,11 @@ It is now the fourth stage of the shared gain ladder:
 
 - Total span is **117.5937 dB** = LNA 33.5 + MIX 16.1 + VGA 50.0 + DVGA 17.9937 dB,
   in 0.01 dB steps (positions `0..11759`).
-- **Equal percentage**, **Equal dB share** and **Equal step index** allocate a DVGA share
-  alongside LNA/MIX; the VGA pin word still supplies the exact dB remainder.
-- **Front-end cap** modes put DVGA after VGA; the six **priority** modes fill the listed
-  LNA/MIX/VGA order first and use DVGA last, so existing priority behaviour below 99.6 dB
-  is unchanged and DVGA adds the extra 18 dB above it.
+- **All plans fill LNA/MIX/VGA first; DVGA is 0 dB unless the requested total exceeds
+  the analog range (99.6 dB, or fixed hardware-owned stages plus VGA). Only the excess
+  above that is assigned to DVGA.** This keeps weak-signal gain in the analog front
+  end instead of trading it for post-ADC digital gain; the old equal-plan DVGA share
+  was removed. The VGA pin word still supplies the exact dB remainder.
 - The manual Gain slider and the WebAPI `gain` key drive LNA, MIX, VGA and
   `rtlAgc.dagc_gain_off` together. The legacy 0..496 gain scale still reaches the old
   99.6 dB point; the extended range continues at the same slope to **586 = 117.59 dB**.
