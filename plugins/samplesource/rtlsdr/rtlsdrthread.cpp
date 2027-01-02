@@ -226,6 +226,22 @@ RTLSDRThread::RTLSDRThread(rtlsdr_dev_t* dev, SampleSinkFifo* sampleFifo, Replay
     connect(&m_chipReadbackTimer, &QTimer::timeout, m_controlContext, [this]() {
         if (!m_stopping.load() && !controlFaulted() && !m_directSamplingActive.load()) {
             readChipRegisters();
+            // A transient raw-control failure on the S toggle can leave swAgc requested but
+            // the loop inactive. Retry from the control thread (where USB transfers work)
+            // at most once per second, without interfering with sweeps that pause SAGC.
+            if (m_settings.m_swAgc && !m_settings.m_agc && !m_swAgcActive.load()
+                    && !m_deRunning.load() && !m_adsbAgcRunning) {
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if ((m_swAgcStartRetryMs < 0) || (now - m_swAgcStartRetryMs >= 1000)) {
+                    m_swAgcStartRetryMs = now;
+                    if (swAgcStart()) {
+                        qDebug("RTLSDRThread: delayed Software AGC start succeeded");
+                        readChipRegisters();
+                    } else {
+                        qWarning("RTLSDRThread: delayed Software AGC start failed; will retry");
+                    }
+                }
+            }
         }
     });
 
@@ -2255,7 +2271,10 @@ void RTLSDRThread::readRtl2832AgcRegisters()
         if (v & 0x2000) v -= 0x4000;
         // In Software AGC manual mode the report must stay the manual value the loop drove,
         // not the unrelated AAGC status register (which differs from the manual value).
-        if (!m_swAgcActive.load()) {
+        // Also keep it suppressed if SAGC is requested but a failed start is waiting for retry;
+        // showing the fluctuating raw status register in that gap looks like loop oscillation.
+        const bool swAgcRequested = m_settings.m_swAgc && !m_settings.m_agc;
+        if (!m_swAgcActive.load() && !swAgcRequested) {
             m_agcIfVal.store(v);
         }
     }
@@ -4341,7 +4360,8 @@ bool RTLSDRThread::applySettings(const RTLSDRSettings& settings, const QStringLi
                 if (swAgcStart()) {
                     chipTouched = true;
                 } else {
-                    qWarning("RTLSDRThread::applySettings: could not start Software AGC");
+                    m_swAgcStartRetryMs = QDateTime::currentMSecsSinceEpoch();
+                    qWarning("RTLSDRThread::applySettings: could not start Software AGC; will retry");
                 }
             } else {
                 bool stagesRestored = true;

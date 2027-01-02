@@ -293,6 +293,7 @@ private:
     // VAGC word change while SAGC holds the output level.
     QTimer m_agcProbeTimer;
     QTimer m_chipReadbackTimer; //!< periodic R00..R0F readback so live gain/AGC state stays current
+    qint64 m_swAgcStartRetryMs{-1}; //!< control-thread-only throttle for delayed SAGC start retry
     QElapsedTimer m_agcProbeClock;
     std::atomic<bool> m_agcProbeRequested{false};
     std::atomic<int> m_agcProbeState{0};
