@@ -149,12 +149,13 @@ static const float s_vgaGainDb[16] = {
     16.3f, 19.5f, 23.1f, 26.5f, 30.0f, 33.7f, 37.2f, 40.8f
 };
 
-// Total stage gain in dB for one position of the four-stage main Gain ladder.
-static inline float s_ladderPosDb(int pos, int dist)
+// Total stage gain in dB for one position of the main Gain ladder. With DAGC on the
+// RTL2832U loop owns DVGA, so the ladder has three analog stages only.
+static inline float s_ladderPosDb(int pos, int dist, bool dagcOwnsDvga = false)
 {
-    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist, dagcOwnsDvga);
     return s_lnaGainDb(step.lna) + s_mixGainDb(step.mix) + r82xxIfAgcRawToGainDb(step.vgaWord)
-         + rtlSdrDvgaGainDb(step.dvga);
+         + (dagcOwnsDvga ? 0.0f : rtlSdrDvgaGainDb(step.dvga));
 }
 
 // Percentage of each stage's maximum gain in dB, so all three can be compared directly.
@@ -1078,6 +1079,13 @@ RTLSDRGui::RTLSDRGui(DeviceUISet *deviceUISet, QWidget* parent) :
 	connect(deviceUISet->m_deviceAPI, &DeviceAPI::stateChanged, this, &RTLSDRGui::updateStatus);
 	connect(&m_levelTimer, &QTimer::timeout, this, &RTLSDRGui::updateLevel);
 	connect(&m_swAgcTimer, &QTimer::timeout, this, &RTLSDRGui::updateSwAgcReadback);
+	connect(ui->gain, &QSlider::sliderPressed, this, [this]() {
+		m_gainSliderDragging = true;
+	});
+	connect(ui->gain, &QSlider::sliderReleased, this, [this]() {
+		m_gainSliderDragging = false;
+		m_gainDragHold.restart();
+	});
 	m_levelTimer.start(50);
 	m_swAgcTimer.start(50);
 	// Progress polling while the auto-gain sweep is running: fast enough to show each step.
@@ -1277,6 +1285,7 @@ void RTLSDRGui::displayGains()
 {
     if (m_agcGainLadder)
     {
+        const bool dagcOwnsDvga = m_settings.m_agc;
         // R820T/R828D: the manual gain ladder moves LNA/MIX/VGA in parallel by percentage of
         // each control range. Read the stages the chip is actually using - including the
         // LNA/MIX indices an AGC or SAGC start left in place - and place the slider at their
@@ -1341,14 +1350,19 @@ void RTLSDRGui::displayGains()
         }
         const float totalDb = lnaDb + mixDb + r82xxIfAgcRawToGainDb(vgaWord)
                 + rtlSdrDvgaGainDb(dvgaCode);
+        // DAGC on: DVGA belongs to the RTL2832U loop, so the slider covers only the three
+        // analog stages (0..99.60 dB). This keeps the slider position and the applied stages
+        // consistent and prevents the readback from snapping a >90 dB request down.
+        const int sliderMax = dagcOwnsDvga ? kRtlSdrAnalogLadderSize - 1
+                                           : kRtlSdrAgcLadderSize - 1;
         // Slider position from the same dB total shown in gainText, so the slider, gain text and
         // the dialog's stage readback agree (also when hardware AGC owns LNA/MIX).
         const int pos = qBound(0, (int) std::lround(totalDb / kRtlSdrAgcLadderStepDb),
-                               (int) kRtlSdrAgcLadderSize - 1);
+                               sliderMax);
+        const bool gainEditHold = m_gainSliderDragging
+                || (m_gainDragHold.isValid() && m_gainDragHold.elapsed() < 600);
         const QSignalBlocker b(ui->gain);
-        ui->gainText->setText(tr("%1%2 dB").arg(approx ? QStringLiteral("~") : QString())
-                                          .arg(totalDb, 0, 'f', 2));
-        ui->gain->setMaximum(kRtlSdrAgcLadderSize - 1);
+        ui->gain->setMaximum(sliderMax);
         ui->gain->setSingleStep(1);    // 0.01 dB
         ui->gain->setPageStep(100);    // 1.00 dB
         const bool gainOverride = m_settings.m_swAgc
@@ -1357,7 +1371,13 @@ void RTLSDRGui::displayGains()
         ui->gain->setToolTip(gainOverride
                 ? tr("Reseed SAGC gain")
                 : tr("Reference gain (dB)"));
-        ui->gain->setValue(pos);
+        // While the user is dragging the slider under DAGC, keep the thumb where their pointer
+        // put it instead of following a chip readback that is still catching up.
+        if (!(dagcOwnsDvga && gainEditHold)) {
+            ui->gainText->setText(tr("%1%2 dB").arg(approx ? QStringLiteral("~") : QString())
+                                              .arg(totalDb, 0, 'f', 2));
+            ui->gain->setValue(pos);
+        }
         return;
     }
 
@@ -1640,9 +1660,11 @@ void RTLSDRGui::applyGainStaircase(int pos)
         displayGains(); // SAGC owns the VGA pin; manual LNA/MIX edits are ignored while on
         return;
     }
-    if (pos < 0 || pos >= kRtlSdrAgcLadderSize) return;
+    const bool dagcOwnsDvga = m_settings.m_agc;
+    const int ladderSize = dagcOwnsDvga ? kRtlSdrAnalogLadderSize : kRtlSdrAgcLadderSize;
+    if (pos < 0 || pos >= ladderSize) return;
     const int dist = rtlSdrEffectiveGainDist(m_settings.m_gainDistribution, false);
-    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist, dagcOwnsDvga);
     lna = step.lna;
     mix = step.mix;
     vgaWord = step.vgaWord;
@@ -1660,7 +1682,7 @@ void RTLSDRGui::applyGainStaircase(int pos)
         if (m_cMixMode) m_cMixMode->setChecked(false);
         if (ui->agc) ui->agc->setChecked(false);
     }
-    ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos, dist), 0, 'f', 2));
+    ui->gainText->setText(tr("%1 dB").arg(s_ladderPosDb(pos, dist, dagcOwnsDvga), 0, 'f', 2));
     m_settings.m_gain = gain;
     m_settings.m_lnaGain = lna;
     m_settings.m_lnaGainMode = true;    // manual
@@ -1690,19 +1712,23 @@ void RTLSDRGui::applyGainStaircase(int pos)
         m_settingsKeys.append("vgaMode");
         m_settingsKeys.append("rtlAgc");
     }
-    sendSettings(200);
+    // Keep the ladder responsive while dragging; the old 200 ms throttle made the slider
+    // feel slow and jerky on top of the readback snap.
+    sendSettings(50);
 }
 
 void RTLSDRGui::on_gain_valueChanged(int value)
 {
     if (m_agcGainLadder)
     {
-        if (value < 0 || value >= kRtlSdrAgcLadderSize) return;
+        const int ladderSize = m_settings.m_agc ? kRtlSdrAnalogLadderSize : kRtlSdrAgcLadderSize;
+        if (value < 0 || value >= ladderSize) return;
     }
     else if (value < 0 || value >= (int) m_gains.size())
     {
         return;
     }
+    m_gainDragHold.restart();
     applyGainStaircase(value);
 }
 
@@ -2241,6 +2267,7 @@ void RTLSDRGui::setupRegisterPanel()
     m_cAgcExt->setToolTip(tr("Digital AGC (DAGC), RTL2832U page 0 0x19 bit 5 (rtlsdr_set_agc_mode).\n"
                              "Regulates output level to the target in p0 0x17 (plugin default 4 = 0x04, avoids clipping on pulsed ADS-B; 0x13 is the hotter chip default).\n"
                              "On pulsed ADS-B targets above 0x04 saturate the loop and clip; plugin default is 0x04."));
+    m_dDagcButtonToolTip = m_cAgcExt->toolTip();
     connect(m_cAgcExt, &ButtonSwitch::toggled, this, [this](bool on) {
         m_settings.m_agc = on;
         if (on) {
@@ -3386,6 +3413,10 @@ void RTLSDRGui::updateDagcGainIndicator()
             m_dagcGainState = 0;
             ui->gain->setStyleSheet(QString());
             ui->gainText->setStyleSheet(QString());
+            if (m_cAgcExt) {
+                m_cAgcExt->resetColor();
+                m_cAgcExt->setToolTip(m_dDagcButtonToolTip);
+            }
         }
         ui->gainText->setToolTip(tr("Reference gain (dB)"));
         return;
@@ -3395,48 +3426,74 @@ void RTLSDRGui::updateDagcGainIndicator()
     const float clipPct = qMax(m_sampleSource->getClipPercent(),
                                m_sampleSource->getWindowClipPercent());
     int state = 0;
-    QString color;
+    QString sliderColor;
+    QString buttonColor;
+    QString buttonText = QStringLiteral("#ffffff");
     QString status;
     if (dagcVal < 0) {
         state = 0;
         status = tr("DAGC readback unavailable");
     } else if (clipPct > 0.005f) {
         state = 3;
-        color = QStringLiteral("#f85149");
-        status = tr("DAGC clipping — lower gain slider (clip %1%)")
+        sliderColor = QStringLiteral("#ff3b30");
+        buttonColor = QStringLiteral("#e67e22");
+        buttonText = QStringLiteral("#111111");
+        status = tr("DAGC clipping - lower gain slider (clip %1%)")
                 .arg(clipPct, 0, 'f', 2);
     } else if (dagcVal <= 15) {
         state = 3;
-        color = QStringLiteral("#f85149");
-        status = tr("DAGC at low rail (dagc_val %1) — lower gain slider")
+        sliderColor = QStringLiteral("#ff3b30");
+        buttonColor = QStringLiteral("#e67e22");
+        buttonText = QStringLiteral("#111111");
+        status = tr("DAGC at low rail (dagc_val %1) - lower gain slider")
                 .arg(dagcVal);
     } else if (dagcVal >= 240) {
         state = 2;
-        color = QStringLiteral("#d29922");
-        status = tr("DAGC pegged high (dagc_val %1) — raise gain slider")
+        sliderColor = QStringLiteral("#ffb000");
+        buttonColor = QStringLiteral("#d29922");
+        buttonText = QStringLiteral("#111111");
+        status = tr("DAGC pegged high (dagc_val %1) - raise gain slider")
                 .arg(dagcVal);
     } else {
         state = 1;
-        color = QStringLiteral("#3fb950");
-        status = tr("DAGC OK (dagc_val %1, clip 0%) — loop regulating")
+        sliderColor = QStringLiteral("#00e676");
+        buttonColor = QStringLiteral("#ff1a1a");
+        status = tr("DAGC in AGC range (dagc_val %1, clip 0%) - loop regulating")
                 .arg(dagcVal);
     }
 
     ui->gainText->setToolTip(status);
+    if (m_cAgcExt) m_cAgcExt->setToolTip(status + QStringLiteral("\n") + m_dDagcButtonToolTip);
     if (state != m_dagcGainState) {
         m_dagcGainState = state;
         if (state == 0) {
             ui->gain->setStyleSheet(QString());
             ui->gainText->setStyleSheet(QString());
+            if (m_cAgcExt) m_cAgcExt->resetColor();
         } else {
+            // Color the slider itself with a fat groove and bright fill; do not color the
+            // small gain text label (too few changed pixels on the dark panel).
             const QString sliderStyle = QStringLiteral(
-                    "QSlider::sub-page { background-color: %1; }").arg(color);
+                    "QSlider { min-height: 22px; } "
+                    "QSlider::groove:horizontal { height: 10px; background: #2e2e2e; "
+                    "border: 1px solid #111111; border-radius: 4px; margin: 2px 0; } "
+                    "QSlider::sub-page:horizontal { background: %1; border: 1px solid %1; "
+                    "border-radius: 4px; } "
+                    "QSlider::add-page:horizontal { background: #3a3a3a; border: 1px solid #111111; "
+                    "border-radius: 4px; } "
+                    "QSlider::handle:horizontal { background: #f0f0f0; border: 2px solid %1; "
+                    "width: 16px; margin: -8px 0; border-radius: 5px; }")
+                    .arg(sliderColor);
             ui->gain->setStyleSheet(sliderStyle);
-            ui->gainText->setStyleSheet(QStringLiteral("color: %1;").arg(color));
+            ui->gainText->setStyleSheet(QString());
+            if (m_cAgcExt) {
+                m_cAgcExt->setStyleSheet(QStringLiteral(
+                        "QToolButton { background-color: %1; color: %2; font-weight: bold; "
+                        "border: 1px solid %1; }").arg(buttonColor, buttonText));
+            }
         }
     }
 }
-
 void RTLSDRGui::updateSwAgcReadback()
 {
     if (!m_rbSwAgc) return;

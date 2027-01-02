@@ -53,11 +53,14 @@ static const int kRtlSdrDvgaUnityCode = 16;
 // 1..127 contributes its positive share, and the VGA pin word absorbs the exact dB remainder.
 // DVGA attenuation (codes below unity 16) is used only as residual trim when hardware-owned
 // stages already exceed the requested total.
+static constexpr float kRtlSdrAnalogMaxDb =
+        kRtlSdrLnaMaxDb + kRtlSdrMixMaxDb + kRtlSdrVgaMaxDb; // 99.60 dB (LNA+MIX+VGA)
 static constexpr float kRtlSdrAgcMaxDb =
-        kRtlSdrLnaMaxDb + kRtlSdrMixMaxDb + kRtlSdrVgaMaxDb + kRtlSdrDvgaMaxDb; // 117.593675
+        kRtlSdrAnalogMaxDb + kRtlSdrDvgaMaxDb; // 117.593675
 static constexpr float kRtlSdrAgcStepDb = kRtlSdrAgcMaxDb / 100.0f;
 static constexpr float kRtlSdrAgcLadderStepDb = 0.01f;
 static const int kRtlSdrAgcLadderSize = 11760; // positions 0..11759, one step = 0.01 dB
+static const int kRtlSdrAnalogLadderSize = 9961; // positions 0..9960 = 0.00..99.60 dB
 static const int kRtlSdrGainMaxLnaIndex = 15;
 static const int kRtlSdrGainMaxMixIndex = 14;
 static const int kRtlSdrVgaRawMin = -8192;
@@ -193,7 +196,8 @@ static inline int rtlSdrFloorMixIndex(float maxDb)
 static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT,
                                                   int preferLna = -1, int preferMix = -1,
                                                   bool lnaFixed = false, int fixedLnaIdx = 0,
-                                                  bool mixFixed = false, int fixedMixIdx = 0)
+                                                  bool mixFixed = false, int fixedMixIdx = 0,
+                                                  bool dagcOwnsDvga = false)
 {
     targetDb = targetDb < 0.0f ? 0.0f : (targetDb > kRtlSdrAgcMaxDb ? kRtlSdrAgcMaxDb : targetDb);
     dist = rtlSdrEffectiveGainDist(dist, false);
@@ -206,10 +210,26 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
     const float capL = lnaFixed ? 0.0f : kRtlSdrLnaMaxDb;
     const float capM = mixFixed ? 0.0f : kRtlSdrMixMaxDb;
     const float capV = kRtlSdrVgaMaxDb;
-    const float capD = kRtlSdrDvgaMaxDb;
+    // With the RTL2832U DAGC loop enabled the chip owns DVGA (p0 0x18), so the manual
+    // ladder must allocate only the three analog stages. Without this the ladder placed a
+    // DVGA share that was never written, and the readback snapped the slider down by it.
+    const float capD = dagcOwnsDvga ? 0.0f : kRtlSdrDvgaMaxDb;
+    if (dagcOwnsDvga) {
+        const float analogMax = fixedTotal + capL + capM + capV;
+        if (targetDb > analogMax) targetDb = analogMax;
+    }
     const float totalCap = capL + capM + capV + capD;
     const float budgetDb = targetDb - fixedTotal;
     const float remDb = budgetDb <= 0.0f ? 0.0f : (budgetDb < totalCap ? budgetDb : totalCap);
+    // When DVGA is unavailable the VGA word has to absorb the exact remainder, so round the
+    // discrete LNA/MIX indices down instead of up. That keeps LNA+MIX <= target and avoids a
+    // negative VGA remainder that only DVGA attenuation used to absorb.
+    auto nearestLna = [&](float db) {
+        return dagcOwnsDvga ? rtlSdrFloorLnaIndex(db) : rtlSdrNearestLnaIndex(db, preferLna);
+    };
+    auto nearestMix = [&](float db) {
+        return dagcOwnsDvga ? rtlSdrFloorMixIndex(db) : rtlSdrNearestMixIndex(db, preferMix);
+    };
 
     int bestL = lnaFixed ? fixedLnaIdx : 0;
     int bestM = mixFixed ? fixedMixIdx : 0;
@@ -220,11 +240,11 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
     if (dist == RTL_SDR_GAIN_DIST_EQUAL_PERCENT) {
         const float pct = totalCap > 0.0f ? remDb / totalCap : 0.0f;
         if (!lnaFixed) {
-            bestL = rtlSdrNearestLnaIndex(pct * kRtlSdrLnaMaxDb, preferLna);
+            bestL = nearestLna(pct * kRtlSdrLnaMaxDb);
             lnaDb = rtlsdrLnaGainDb(bestL);
         }
         if (!mixFixed) {
-            bestM = rtlSdrNearestMixIndex(pct * kRtlSdrMixMaxDb, preferMix);
+            bestM = nearestMix(pct * kRtlSdrMixMaxDb);
             mixDb = rtlsdrMixGainDb(bestM);
         }
         dvgaDb = pct * capD;
@@ -258,11 +278,11 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
             }
         }
         if (!lnaFixed) {
-            bestL = rtlSdrNearestLnaIndex(alloc[0], preferLna);
+            bestL = nearestLna(alloc[0]);
             lnaDb = rtlsdrLnaGainDb(bestL);
         }
         if (!mixFixed) {
-            bestM = rtlSdrNearestMixIndex(alloc[1], preferMix);
+            bestM = nearestMix(alloc[1]);
             mixDb = rtlsdrMixGainDb(bestM);
         }
         dvgaDb = alloc[3];
@@ -271,12 +291,14 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
         // same fraction of its positive gain range and VGA supplies the exact dB remainder.
         const float frac = totalCap > 0.0f ? remDb / totalCap : 0.0f;
         if (!lnaFixed) {
-            bestL = (int) std::lround(frac * kRtlSdrGainMaxLnaIndex);
+            const float lnaSteps = frac * kRtlSdrGainMaxLnaIndex;
+            bestL = dagcOwnsDvga ? (int) std::floor(lnaSteps) : (int) std::lround(lnaSteps);
             bestL = bestL < 0 ? 0 : (bestL > kRtlSdrGainMaxLnaIndex ? kRtlSdrGainMaxLnaIndex : bestL);
             lnaDb = rtlsdrLnaGainDb(bestL);
         }
         if (!mixFixed) {
-            bestM = (int) std::lround(frac * kRtlSdrGainMaxMixIndex);
+            const float mixSteps = frac * kRtlSdrGainMaxMixIndex;
+            bestM = dagcOwnsDvga ? (int) std::floor(mixSteps) : (int) std::lround(mixSteps);
             bestM = bestM < 0 ? 0 : (bestM > kRtlSdrGainMaxMixIndex ? kRtlSdrGainMaxMixIndex : bestM);
             mixDb = rtlsdrMixGainDb(bestM);
         }
@@ -297,15 +319,15 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
         const float feTarget = std::fmax(std::fmin(feEqual, feCapped), feNeededForBackend);
         if (!lnaFixed && !mixFixed && feCap > 0.0f) {
             const float feFrac = feTarget / feCap;
-            bestL = rtlSdrNearestLnaIndex(feFrac * kRtlSdrLnaMaxDb, preferLna);
-            bestM = rtlSdrNearestMixIndex(feFrac * kRtlSdrMixMaxDb, preferMix);
+            bestL = nearestLna(feFrac * kRtlSdrLnaMaxDb);
+            bestM = nearestMix(feFrac * kRtlSdrMixMaxDb);
             lnaDb = rtlsdrLnaGainDb(bestL);
             mixDb = rtlsdrMixGainDb(bestM);
         } else if (!lnaFixed) {
-            bestL = rtlSdrNearestLnaIndex(std::fmin(feTarget, capL), preferLna);
+            bestL = nearestLna(std::fmin(feTarget, capL));
             lnaDb = rtlsdrLnaGainDb(bestL);
         } else if (!mixFixed) {
-            bestM = rtlSdrNearestMixIndex(std::fmin(feTarget, capM), preferMix);
+            bestM = nearestMix(std::fmin(feTarget, capM));
             mixDb = rtlsdrMixGainDb(bestM);
         }
         // Above the VGA+DVGA capacity the front-end must supply feNeededForBackend. Nearest
@@ -365,14 +387,14 @@ static inline RtlSdrGainStep rtlSdrGainStepForDb(float targetDb, int dist = RTL_
         dvgaDb = remaining < 0.0f ? 0.0f : (remaining > capD ? capD : remaining);
     }
 
-    int dvgaCode = rtlSdrDvgaNearestCode(dvgaDb);
-    float dvgaActualDb = rtlSdrDvgaGainDb(dvgaCode);
+    int dvgaCode = dagcOwnsDvga ? kRtlSdrDvgaUnityCode : rtlSdrDvgaNearestCode(dvgaDb);
+    float dvgaActualDb = dagcOwnsDvga ? 0.0f : rtlSdrDvgaGainDb(dvgaCode);
     const float ownedLnaDb = lnaFixed ? 0.0f : lnaDb;
     const float ownedMixDb = mixFixed ? 0.0f : mixDb;
     const float vgaUnclamped = budgetDb - ownedLnaDb - ownedMixDb - dvgaActualDb;
     float vgaDb = vgaUnclamped < 0.0f ? 0.0f : (vgaUnclamped > capV ? capV : vgaUnclamped);
     const float residualDb = vgaUnclamped - vgaDb;
-    if (std::fabs(residualDb) > 1.0e-4f) {
+    if (!dagcOwnsDvga && std::fabs(residualDb) > 1.0e-4f) {
         // VGA is at a rail (usually 0 dB when hardware-owned stages exceed the target):
         // let the DVGA absorb the residual, including negative attenuation.
         dvgaCode = rtlSdrDvgaNearestCode(dvgaActualDb + residualDb);
@@ -428,10 +450,13 @@ static inline float rtlSdrAgcLadderGainDb(float percent)
     return percent * kRtlSdrAgcStepDb;
 }
 
-static inline RtlSdrGainStep rtlSdrAgcLadderEntry(int pos, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT)
+static inline RtlSdrGainStep rtlSdrAgcLadderEntry(int pos, int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT,
+                                                  bool dagcOwnsDvga = false)
 {
-    pos = pos < 0 ? 0 : (pos >= kRtlSdrAgcLadderSize ? kRtlSdrAgcLadderSize - 1 : pos);
-    return rtlSdrGainStepForDb((float) pos * kRtlSdrAgcLadderStepDb, dist);
+    const int maxPos = dagcOwnsDvga ? kRtlSdrAnalogLadderSize : kRtlSdrAgcLadderSize;
+    pos = pos < 0 ? 0 : (pos >= maxPos ? maxPos - 1 : pos);
+    return rtlSdrGainStepForDb((float) pos * kRtlSdrAgcLadderStepDb, dist,
+                               -1, -1, false, 0, false, 0, dagcOwnsDvga);
 }
 
 // WebAPI gain keeps the legacy stock scale: 0..496 maps linearly to the old 99.60 dB
@@ -482,10 +507,14 @@ static inline int rtlSdrAgcLadderPosForStages(int lna, int mix, int vgaWord,
 // Composite stock/WebAPI gain -> four-stage ladder step (including the DVGA code).
 static inline void rtlSdrGainToStages(int gainTenths, int *lnaIdx, int *mixIdx, int *vgaWord,
                                       int dist = RTL_SDR_GAIN_DIST_EQUAL_PERCENT,
-                                      int *dvgaCode = nullptr)
+                                      int *dvgaCode = nullptr, bool dagcOwnsDvga = false)
 {
-    const int pos = rtlSdrAgcLadderPosForGain(gainTenths);
-    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist);
+    int pos = rtlSdrAgcLadderPosForGain(gainTenths);
+    if (dagcOwnsDvga) {
+        // DAGC owns the DVGA, so the analog stages top out at 99.6 dB.
+        pos = rtlSdrAgcLadderPosForGain(gainTenths < 496 ? gainTenths : 496);
+    }
+    const RtlSdrGainStep step = rtlSdrAgcLadderEntry(pos, dist, dagcOwnsDvga);
     if (lnaIdx) *lnaIdx = step.lna;
     if (mixIdx) *mixIdx = step.mix;
     if (vgaWord) *vgaWord = step.vgaWord;

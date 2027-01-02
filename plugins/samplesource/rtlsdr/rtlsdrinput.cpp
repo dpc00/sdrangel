@@ -1358,7 +1358,7 @@ int RTLSDRInput::webapiSettingsPutPatch(
                 int lnaIdx = 0, mixIdx = 0, vgaWord = 0, dvgaCode = kRtlSdrDvgaUnityCode;
                 rtlSdrGainToStages(settings.m_gain, &lnaIdx, &mixIdx, &vgaWord,
                                    rtlSdrEffectiveGainDist(settings.m_gainDistribution, false),
-                                   &dvgaCode);
+                                   &dvgaCode, settings.m_agc);
                 if (!keys.contains("lnaGain")) settings.m_lnaGain = lnaIdx;
                 if (!keys.contains("lnaGainMode")) settings.m_lnaGainMode = true;
                 if (!keys.contains("mixGain")) settings.m_mixGain = mixIdx;
@@ -1366,8 +1366,11 @@ int RTLSDRInput::webapiSettingsPutPatch(
                 if (!keys.contains("vgaMode")) settings.m_vgaMode = true;
                 if (!keys.contains("rtlAgc")) {
                     settings.m_rtlAgc = rtlsdrPinWordString(settings.m_rtlAgc, vgaWord);
-                    settings.m_rtlAgc = fieldStringSet(settings.m_rtlAgc,
-                            QStringLiteral("dagc_gain_off"), dvgaCode);
+                    if (!settings.m_agc) {
+                        // DAGC owns the DVGA while enabled; leave p0 0x18 alone.
+                        settings.m_rtlAgc = fieldStringSet(settings.m_rtlAgc,
+                                QStringLiteral("dagc_gain_off"), dvgaCode);
+                    }
                 }
                 for (const QString &k : QStringList{"lnaGain", "lnaGainMode", "mixGain", "mixGainMode", "vgaMode", "rtlAgc"}) {
                     if (!keys.contains(k)) keys.append(k);

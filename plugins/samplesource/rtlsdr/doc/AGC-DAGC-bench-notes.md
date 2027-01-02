@@ -343,11 +343,21 @@ resets the loop. The raw path no longer calls `rtlsdr_set_agc_mode()` (its whole
 the entire `rtlAgc` string while SAGC is active: only the SAGC-owned `if_agc_man*`
 fields are preserved, so DAGC target/speed edits no longer snap back to the default 19.
 
-DAGC gain-band indicator: with DAGC on (and SAGC off), the Gain slider sub-page and
-gain text turn green when `dagc_val` is in 16..240 and clip is 0 (loop regulating with
-headroom), amber when `dagc_val` is pegged high (>=240, raise the gain slider), red when
-clipping or at the low rail (<=15, lower the gain slider), and neutral when DAGC is off
-or SAGC is active. The tooltip carries the numeric `dagc_val`/clip status text.
+DAGC gain-band indicator: with DAGC on (and SAGC off), the **D button** (a 20x20 LED-like
+box) turns bright red while the loop is in the AGC range (`dagc_val` 16..240 and clip 0),
+amber when pegged high (>=240, raise the gain slider), and orange when clipping or at the
+low rail (<=15, lower the gain slider); it returns to neutral when DAGC is off or SAGC is
+active. The Gain slider itself gets a fat 10 px groove and bright fill (green in range,
+amber pegged, red clip/low) so the band is visible on the widget rather than the small
+gain text label. Tooltips carry the numeric `dagc_val`/clip status text.
+
+With DAGC on the RTL2832U loop owns the DVGA, so the Gain slider maps only the three analog
+stages (LNA+MIX+VGA, 0..99.60 dB): the ladder no longer allocates a DVGA share that is
+skipped, and the slider maximum is clamped to 99.60 dB. That removes the conflict where
+dragging above ~90 dB jumped the slider down after the readback hold. The GUI also ignores
+chip readback for the slider position while a drag is active (and briefly after release)
+so a lagging readback cannot pull the thumb out from under the pointer. Ladder updates are
+sent every 50 ms instead of 200 ms to keep dragging responsive.
 
 Control ownership in the Gain controls grid: while DAGC is on, the DAGC loop owns the
 DVGA stage, so the Gain slider no longer updates `p0 0x18`, the DVGA row shows `--`

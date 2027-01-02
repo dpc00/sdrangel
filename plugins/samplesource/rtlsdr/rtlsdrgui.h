@@ -169,7 +169,10 @@ private:
     QTabWidget *m_advancedTabs = nullptr;
     bool m_rawAccess = true;
     bool m_agcGainLadder = false;   // R820T/R828D: stage-ordered AGC-like gain ladder
-    int m_dagcGainState = -1;       // -1 unset, 0 neutral, 1 green, 2 amber, 3 red
+    int m_dagcGainState = -1;       // -1 unset, 0 neutral, 1 OK, 2 pegged, 3 clip/low
+    bool m_gainSliderDragging = false;
+    QElapsedTimer m_gainDragHold;
+    QString m_dDagcButtonToolTip;
     ButtonSwitch *m_cAgcExt = nullptr;
     QVector<QWidget*> m_wideWidgets;
     ButtonSwitch *m_wideToggle = nullptr;
